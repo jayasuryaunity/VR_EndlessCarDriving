@@ -2,11 +2,12 @@ Shader "EndlessCarDriving/URP_VRPlatformStage"
 {
     Properties
     {
-        _BaseColor ("Obsidian Platform Color", Color) = (0.015, 0.020, 0.032, 1)
-        _OuterFadeColor ("Horizon Void Color", Color) = (0.003, 0.006, 0.016, 0)
-        _RingColor ("Cyan Accent Ring Color", Color) = (0.14, 0.78, 1.0, 1)
-        _WarmRingColor ("Gold Inner Accent Color", Color) = (1.0, 0.58, 0.16, 1)
-        _RingIntensity ("Ring Glow Intensity", Range(0.0, 3.0)) = 1.45
+        _BaseColor ("Studio Gray Floor Color", Color) = (0.115, 0.122, 0.138, 1)
+        _CenterSheenColor ("Center Soft Light Tint", Color) = (0.185, 0.195, 0.215, 1)
+        _OuterFadeColor ("Horizon Void Color", Color) = (0.004, 0.007, 0.015, 0)
+        _CenterFalloff ("Center Light Radius", Range(0.15, 0.95)) = 0.58
+        _EdgeFadeStart ("VR Merge Fade Start", Range(0.20, 0.85)) = 0.42
+        _EdgeFadeEnd ("VR Merge Fade End", Range(0.50, 1.0)) = 0.96
         _Pulse ("Pulse Phase", Float) = 0.0
     }
 
@@ -47,10 +48,11 @@ Shader "EndlessCarDriving/URP_VRPlatformStage"
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _BaseColor;
+                half4 _CenterSheenColor;
                 half4 _OuterFadeColor;
-                half4 _RingColor;
-                half4 _WarmRingColor;
-                half _RingIntensity;
+                half _CenterFalloff;
+                half _EdgeFadeStart;
+                half _EdgeFadeEnd;
                 half _Pulse;
             CBUFFER_END
 
@@ -67,31 +69,19 @@ Shader "EndlessCarDriving/URP_VRPlatformStage"
             half4 frag(Varyings IN) : SV_Target
             {
                 float2 p = (IN.uv - 0.5) * 2.0;
-                float r = length(p);
-                float angle = atan2(p.y, p.x);
+                half r = (half)length(p);
 
-                // Smooth obsidian radial deck tapering invisibly into dark void at r -> 0.96
-                half deckAlpha = 1.0h - smoothstep(0.62h, 0.98h, (half)r);
+                // Smooth radial fade into the dark VR void with zero hard edges or rings
+                half deckAlpha = 1.0h - smoothstep(_EdgeFadeStart, _EdgeFadeEnd, r);
 
-                // Subtle brushed radial showroom floor sheen
-                half floorSheen = (1.0h - smoothstep(0.0h, 0.72h, (half)r)) * 0.45h;
-                half3 deckRgb = lerp(_OuterFadeColor.rgb, _BaseColor.rgb * (1.0h + floorSheen), deckAlpha);
+                // Soft overhead studio light pool on satin gray floor matching the intro video
+                half centerPool = pow(saturate(1.0h - r / max(0.05h, _CenterFalloff)), 1.6h);
+                half3 studioGray = lerp(_BaseColor.rgb, _CenterSheenColor.rgb, centerPool);
 
-                // Concentric precision turntable rings anchored around showroom stage
-                half ringOuter = exp(-pow(((half)r - 0.62h) / 0.0085h, 2.0h));
-                half ringMid   = exp(-pow(((half)r - 0.46h) / 0.0055h, 2.0h));
-                half ringInner = exp(-pow(((half)r - 0.30h) / 0.0045h, 2.0h));
+                // Subtle micro-dither to prevent 8-bit/VR color banding across dark gray gradient
+                half dither = (frac(sin(dot(IN.uv * 512.0, float2(12.9898, 78.233))) * 43758.5453) - 0.5) * 0.004h;
+                half3 outRgb = lerp(_OuterFadeColor.rgb, max(half3(0, 0, 0), studioGray + dither), deckAlpha);
 
-                // Subtle radial tick marks around turntable perimeter
-                half tickWave = smoothstep(0.92h, 0.99h, (half)cos(angle * 36.0));
-                half tickBand = exp(-pow(((half)r - 0.54h) / 0.018h, 2.0h)) * tickWave * 0.45h;
-
-                half shimmer = 0.85h + 0.15h * sin(_Pulse * 2.0h + (half)r * 8.0h);
-                half3 glowCol = _RingColor.rgb * (ringOuter * 0.95h + ringInner * 0.45h + tickBand) * _RingIntensity * shimmer
-                              + _WarmRingColor.rgb * (ringMid * 0.55h) * _RingIntensity;
-
-                // Dark ambient fog reflection pool
-                half3 outRgb = deckRgb + glowCol;
                 return half4(outRgb, saturate(deckAlpha));
             }
             ENDHLSL

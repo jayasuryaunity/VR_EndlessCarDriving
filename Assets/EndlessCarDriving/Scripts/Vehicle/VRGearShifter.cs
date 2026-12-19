@@ -73,6 +73,15 @@ namespace EndlessCarDriving.Vehicle
         [SerializeField] private TMP_Text consoleActiveGearText;
         [SerializeField] private Renderer[] slotLedRenderers;
 
+        [Header("Gamified Holographic Gate & Popup UI")]
+        [SerializeField] private Renderer holoGateRenderer;
+        [SerializeField] private CanvasGroup holoPopupCanvasGroup;
+        [SerializeField] private UnityEngine.UI.Image holoBracketImage;
+        [SerializeField] private TMP_Text popupGearBadgeText;
+        [SerializeField] private TMP_Text popupModeTitleText;
+        [SerializeField] private TMP_Text popupActionGlyphText;
+        [SerializeField] private TMP_Text popupHintText;
+
         [Header("VR Grab Settings")]
         [SerializeField] private float grabRadius = 0.14f;
         [SerializeField] private float maxPitchDeg = 16f;
@@ -104,8 +113,11 @@ namespace EndlessCarDriving.Vehicle
         private Vector2 leverXZ;
         private bool manualSeqArmed = true;
         private MaterialPropertyBlock mpb;
+        private Material holoBracketMat;
         private float hapticClearTime;
         private float keyFlashUntil;
+        private float popupRevealUntil;
+        private float currentPopupAlpha = 0.85f;
         private bool stickNeutralLatch = true;
         private bool hasStarted;
         private float lexusSeqVisualOffsetZ;
@@ -189,6 +201,11 @@ namespace EndlessCarDriving.Vehicle
 
         private void Awake()
         {
+            if (holoBracketImage != null && holoBracketImage.material != null && holoBracketImage.material.HasProperty("_HoloColor"))
+            {
+                holoBracketMat = new Material(holoBracketImage.material);
+                holoBracketImage.material = holoBracketMat;
+            }
             mpb = new MaterialPropertyBlock();
             AutoResolveHandAnchors();
             AutoResolveISDK();
@@ -408,6 +425,7 @@ namespace EndlessCarDriving.Vehicle
 
         private void NotifyStateChanged()
         {
+            popupRevealUntil = Time.unscaledTime + 2.8f;
             OnGearChanged?.Invoke(currentGear);
             OnSelectorChanged?.Invoke(selectorMode, currentGear);
         }
@@ -684,6 +702,8 @@ namespace EndlessCarDriving.Vehicle
                             : new Color(1f, 0.78f, 0.26f, 1f)));
             }
 
+            UpdateHoloGateAndPopup(highlighted);
+
             if (knobGlowRing != null)
             {
                 if (mpb == null) mpb = new MaterialPropertyBlock();
@@ -748,6 +768,100 @@ namespace EndlessCarDriving.Vehicle
                         led.SetPropertyBlock(mpb);
                     }
                 }
+            }
+        }
+
+        private void UpdateHoloGateAndPopup(bool highlighted)
+        {
+            Color modeCol = selectorMode == SelectorMode.Reverse
+                ? new Color(1.0f, 0.32f, 0.24f, 1f)
+                : (selectorMode == SelectorMode.DriveAuto
+                    ? new Color(0.24f, 0.96f, 0.68f, 1f)
+                    : (selectorMode == SelectorMode.Manual
+                        ? new Color(1.0f, 0.68f, 0.16f, 1f)
+                        : new Color(0.24f, 0.88f, 1.0f, 1f)));
+
+            if (holoGateRenderer != null)
+            {
+                if (mpb == null) mpb = new MaterialPropertyBlock();
+                int modeIdx = selectorMode == SelectorMode.Park ? 0
+                    : (selectorMode == SelectorMode.Reverse ? 1
+                    : (selectorMode == SelectorMode.Neutral ? 2
+                    : (selectorMode == SelectorMode.DriveAuto ? 3 : 4)));
+                holoGateRenderer.GetPropertyBlock(mpb);
+                mpb.SetFloat("_ActiveMode", modeIdx);
+                mpb.SetColor("_ActiveColor", modeCol);
+                mpb.SetFloat("_HighlightBoost", IsGrabbed ? 1.85f : (highlighted ? 1.50f : 1.05f));
+                mpb.SetFloat("_Pulse", Time.unscaledTime);
+                holoGateRenderer.SetPropertyBlock(mpb);
+            }
+
+            if (holoPopupCanvasGroup != null)
+            {
+                bool activeFocus = IsGrabbed || highlighted || Time.unscaledTime < popupRevealUntil || selectorMode == SelectorMode.Neutral || selectorMode == SelectorMode.Park;
+                float targetAlpha = activeFocus ? 1.0f : 0.28f;
+                currentPopupAlpha = Mathf.MoveTowards(currentPopupAlpha, targetAlpha, Time.unscaledDeltaTime * 5.0f);
+                holoPopupCanvasGroup.alpha = currentPopupAlpha;
+
+                var cam = Camera.main;
+                if (cam != null)
+                {
+                    Vector3 toCam = cam.transform.position - holoPopupCanvasGroup.transform.position;
+                    if (toCam.sqrMagnitude > 0.001f)
+                        holoPopupCanvasGroup.transform.rotation = Quaternion.LookRotation(-toCam.normalized, Vector3.up);
+                }
+            }
+
+            if (holoBracketMat != null)
+            {
+                holoBracketMat.SetColor("_HoloColor", modeCol);
+                holoBracketMat.SetFloat("_Pulse", Time.unscaledTime);
+            }
+
+            if (popupGearBadgeText != null)
+            {
+                popupGearBadgeText.text = CurrentGearLabel;
+                popupGearBadgeText.color = modeCol;
+            }
+
+            if (popupModeTitleText != null)
+            {
+                int g = Mathf.Clamp(currentGear, 1, 10);
+                string ord = g == 1 ? "1ST" : (g == 2 ? "2ND" : (g == 3 ? "3RD" : $"{g}TH"));
+                popupModeTitleText.text = selectorMode switch
+                {
+                    SelectorMode.Park => "PARK  •  LOCKED",
+                    SelectorMode.Reverse => "REVERSE",
+                    SelectorMode.Neutral => "NEUTRAL",
+                    SelectorMode.DriveAuto => "DRIVE  •  AUTO",
+                    SelectorMode.Manual => $"MANUAL {ord}",
+                    _ => "NEUTRAL"
+                };
+            }
+
+            if (popupActionGlyphText != null)
+            {
+                popupActionGlyphText.text = selectorMode switch
+                {
+                    SelectorMode.Park or SelectorMode.Neutral => "D",
+                    SelectorMode.Reverse => "R",
+                    SelectorMode.DriveAuto => "M",
+                    SelectorMode.Manual => "+",
+                    _ => "+"
+                };
+                popupActionGlyphText.color = modeCol;
+            }
+
+            if (popupHintText != null)
+            {
+                popupHintText.text = selectorMode switch
+                {
+                    SelectorMode.Park or SelectorMode.Neutral => "GEAR: NEUTRAL\n<color=#FFB238>BACK-LEFT: DRIVE</color>",
+                    SelectorMode.Reverse => "GEAR: REVERSE\n<color=#FFB238>BACK-LEFT: DRIVE</color>",
+                    SelectorMode.DriveAuto => "GEAR: DRIVE\n<color=#FFB238>RIGHT: MANUAL</color>",
+                    SelectorMode.Manual => $"GEAR: M{Mathf.Clamp(currentGear, 1, 10)}\n<color=#FFB238>SPORT ENGAGED</color>",
+                    _ => ""
+                };
             }
         }
 

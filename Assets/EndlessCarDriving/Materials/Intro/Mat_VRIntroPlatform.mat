@@ -25,12 +25,13 @@ Material:
     m_TexEnvs: []
     m_Ints: []
     m_Floats:
+    - _CenterFalloff: 0.62
+    - _EdgeFadeEnd: 0.96
+    - _EdgeFadeStart: 0.36
     - _Pulse: 0
-    - _RingIntensity: 1.55
     m_Colors:
-    - _BaseColor: {r: 0.014, g: 0.019, b: 0.032, a: 1}
-    - _OuterFadeColor: {r: 0.002, g: 0.005, b: 0.014, a: 0}
-    - _RingColor: {r: 0.14, g: 0.78, b: 1, a: 1}
-    - _WarmRingColor: {r: 1, g: 0.56, b: 0.14, a: 1}
+    - _BaseColor: {r: 0.115, g: 0.122, b: 0.138, a: 1}
+    - _CenterSheenColor: {r: 0.185, g: 0.195, b: 0.215, a: 1}
+    - _OuterFadeColor: {r: 0.004, g: 0.007, b: 0.015, a: 0}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

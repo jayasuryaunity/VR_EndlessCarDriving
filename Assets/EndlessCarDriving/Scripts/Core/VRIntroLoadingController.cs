@@ -21,34 +21,47 @@ namespace EndlessCarDriving.Core
 
         [Header("Scene Transition")]
         [SerializeField] private string targetSceneName = "EndlessCarDriving";
-        [SerializeField] private float minPlaybackBeforeSkip = 1.6f;
+        [SerializeField] private float hudFadeInDuration = 0.45f;
+        [SerializeField] private float hudLoadFillDuration = 4.5f;
+        [SerializeField] private float minPlaybackBeforeSkip = 2.5f;
         [SerializeField] private float fadeInDuration = 0.45f;
         [SerializeField] private float fadeOutDuration = 0.55f;
-        [SerializeField] private float videoFailTimeout = 15.0f;
+        [SerializeField] private float videoFailTimeout = 13.0f;
 
         [Header("Dark-Mode Spatial Video Stage")]
+        [SerializeField] private Transform stageRoot;
+        [SerializeField] private Transform trackingSpace;
         [SerializeField] private VideoPlayer videoPlayer;
         [SerializeField] private AudioSource audioSource;
         [SerializeField] private Renderer screenRenderer;
         [SerializeField] private Renderer reflectionRenderer;
         [SerializeField] private Renderer platformRenderer;
         [SerializeField] private Renderer fadeSphereRenderer;
+        [SerializeField] private ParticleSystem carRevealSmoke;
 
         [Header("Platform Loading Telemetry")]
+        [SerializeField] private CanvasGroup hudCanvasGroup;
         [SerializeField] private Image progressBarFill;
+        [SerializeField] private Image miniGaugeImage;
         [SerializeField] private TMP_Text statusText;
         [SerializeField] private TMP_Text percentText;
         [SerializeField] private TMP_Text skipHintText;
+        [SerializeField] private TMP_Text tipText;
 
         private RenderTexture videoRt;
         private Material fadeMat;
         private Material platformMat;
         private Material screenMat;
         private Material reflectionMat;
+        private Material aeroBarMat;
+        private Material miniGaugeMat;
         private AsyncOperation preloadOp;
 
         private bool videoReady;
         private bool videoEnded;
+        private bool introFinished;
+        private bool hudRevealed;
+        private float hudRevealElapsed;
         private bool transitioningOut;
         private float elapsedTime;
         private float smoothLoadProgress;
@@ -57,6 +70,7 @@ namespace EndlessCarDriving.Core
         private static readonly int ColorId = Shader.PropertyToID("_Color");
         private static readonly int PulseId = Shader.PropertyToID("_Pulse");
         private static readonly int MasterAlphaId = Shader.PropertyToID("_MasterAlpha");
+        private static readonly int ProgressId = Shader.PropertyToID("_Progress");
 
         public void Configure(
             VideoPlayer vp,
@@ -99,11 +113,51 @@ namespace EndlessCarDriving.Core
 
             if (platformRenderer != null)
                 platformMat = platformRenderer.material;
+
+            if (progressBarFill != null && progressBarFill.material != null && progressBarFill.material.HasProperty(ProgressId))
+            {
+                aeroBarMat = new Material(progressBarFill.material);
+                progressBarFill.material = aeroBarMat;
+            }
+
+            if (miniGaugeImage != null && miniGaugeImage.material != null && miniGaugeImage.material.HasProperty(ProgressId))
+            {
+                miniGaugeMat = new Material(miniGaugeImage.material);
+                miniGaugeImage.material = miniGaugeMat;
+                miniGaugeMat.SetFloat(ProgressId, 0f);
+            }
+
+            if (aeroBarMat != null)
+                aeroBarMat.SetFloat(ProgressId, 0f);
+
+            if (hudCanvasGroup != null)
+            {
+                hudCanvasGroup.alpha = 0f;
+                hudCanvasGroup.gameObject.SetActive(false);
+            }
         }
 
         private void Start()
         {
+            AlignStageToHorizon();
+            if (carRevealSmoke != null)
+                carRevealSmoke.Play();
             StartCoroutine(RunIntroSequence());
+        }
+
+        private void LateUpdate()
+        {
+            AlignStageToHorizon();
+        }
+
+        private void AlignStageToHorizon()
+        {
+            if (stageRoot == null || trackingSpace == null) return;
+            float baseRigY = trackingSpace.parent != null ? trackingSpace.parent.position.y : 1.47f;
+            float currentRigEyeY = baseRigY + trackingSpace.localPosition.y;
+            float offset = currentRigEyeY - 1.47f;
+            if (Mathf.Abs(stageRoot.position.y - offset) > 0.001f)
+                stageRoot.position = new Vector3(0f, offset, 0f);
         }
 
         private void CreateAndBindRenderTexture()
@@ -139,6 +193,7 @@ namespace EndlessCarDriving.Core
                 videoPlayer.targetTexture = videoRt;
                 videoPlayer.isLooping = false;
                 videoPlayer.waitForFirstFrame = true;
+                videoPlayer.timeUpdateMode = VideoTimeUpdateMode.UnscaledGameTime;
                 videoPlayer.prepareCompleted += OnVideoPrepared;
                 videoPlayer.loopPointReached += OnVideoCompleted;
                 videoPlayer.errorReceived += OnVideoError;
@@ -155,6 +210,8 @@ namespace EndlessCarDriving.Core
         private void OnVideoPrepared(VideoPlayer vp)
         {
             videoReady = true;
+            if (!transitioningOut && !videoEnded && vp != null && !vp.isPlaying)
+                vp.Play();
         }
 
         private void OnVideoCompleted(VideoPlayer vp)
@@ -176,14 +233,14 @@ namespace EndlessCarDriving.Core
                 videoPlayer.Prepare();
 
             float prepWait = 0f;
-            while (!videoReady && prepWait < 2.5f)
+            while (!videoReady && (videoPlayer == null || !videoPlayer.isPrepared) && prepWait < 6.0f)
             {
-                prepWait += Time.deltaTime;
+                prepWait += Mathf.Min(Time.unscaledDeltaTime, 0.05f);
                 UpdateVisuals();
                 yield return null;
             }
 
-            if (videoPlayer != null && videoReady)
+            if (videoPlayer != null && videoPlayer.isPrepared && !videoPlayer.isPlaying)
                 videoPlayer.Play();
 
             // Smooth VR dark-mode stage fade-in FIRST so video & audio start silky smooth before heavy async scene preload begins
@@ -212,19 +269,47 @@ namespace EndlessCarDriving.Core
                     preloadOp.allowSceneActivation = false;
             }
 
-            // Wait while video plays cleanly onto dark platform and background load reaches 0.9f
-            while (!transitioningOut)
+            // Phase 1: Play full intro video cleanly with loading HUD hidden
+            while (!introFinished)
             {
                 elapsedTime += Time.deltaTime;
                 UpdateVisuals();
 
-                bool sceneReady = preloadOp == null || preloadOp.progress >= 0.895f;
-                bool videoNearEnd = videoEnded || (videoPlayer != null && videoPlayer.length > 1.0 && videoPlayer.time >= videoPlayer.length - 0.35);
+                bool videoNearEnd = videoEnded || (videoPlayer != null && videoPlayer.length > 1.0 && videoPlayer.time >= videoPlayer.length - 0.15);
                 bool timedOut = elapsedTime >= videoFailTimeout;
-                bool userSkipped = sceneReady && elapsedTime >= minPlaybackBeforeSkip && IsSkipPressed();
+                bool userSkipped = elapsedTime >= minPlaybackBeforeSkip && IsSkipPressed();
 
-                if ((sceneReady && (videoNearEnd || timedOut)) || userSkipped)
+                if (videoNearEnd || timedOut || userSkipped)
                 {
+                    introFinished = true;
+                    break;
+                }
+
+                yield return null;
+            }
+
+            // Phase 2: Reveal loading HUD AFTER intro finishes and animate 0% -> 100%
+            hudRevealed = true;
+            hudRevealElapsed = 0f;
+            smoothLoadProgress = 0f;
+            if (hudCanvasGroup != null)
+            {
+                hudCanvasGroup.alpha = 0f;
+                hudCanvasGroup.gameObject.SetActive(true);
+            }
+
+            while (!transitioningOut)
+            {
+                elapsedTime += Time.deltaTime;
+                hudRevealElapsed += Time.deltaTime;
+                UpdateVisuals();
+
+                bool sceneReady = preloadOp == null || preloadOp.progress >= 0.895f;
+                bool barFilled = smoothLoadProgress >= 0.99f && hudRevealElapsed >= hudLoadFillDuration;
+
+                if (sceneReady && barFilled)
+                {
+                    yield return new WaitForSeconds(0.18f);
                     transitioningOut = true;
                     break;
                 }
@@ -268,26 +353,41 @@ namespace EndlessCarDriving.Core
             if (platformMat != null)
                 platformMat.SetFloat(PulseId, Time.time);
 
+            if (videoReady && videoPlayer != null && videoPlayer.isPrepared && !videoPlayer.isPlaying && !videoEnded && !transitioningOut)
+                videoPlayer.Play();
+
+            if (!hudRevealed)
+                return;
+
+            if (hudCanvasGroup != null)
+                hudCanvasGroup.alpha = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(hudRevealElapsed / Mathf.Max(0.05f, hudFadeInDuration)));
+
             float rawLoad = preloadOp != null ? Mathf.Clamp01(preloadOp.progress / 0.9f) : 1.0f;
-            float minVisualPace = Mathf.Clamp01((elapsedTime + 0.15f) / 3.2f);
-            float targetProgress = rawLoad >= 0.99f ? Mathf.Max(0.92f, minVisualPace) : rawLoad * 0.92f;
-            if (transitioningOut || (rawLoad >= 0.99f && elapsedTime >= 3.2f))
+            float visualPace = Mathf.Clamp01(hudRevealElapsed / Mathf.Max(0.25f, hudLoadFillDuration));
+            float targetProgress = rawLoad >= 0.99f ? visualPace : Mathf.Min(rawLoad * 0.92f, visualPace);
+            if (transitioningOut || (rawLoad >= 0.99f && hudRevealElapsed >= hudLoadFillDuration))
                 targetProgress = 1.0f;
 
-            smoothLoadProgress = Mathf.Lerp(smoothLoadProgress, targetProgress, Time.deltaTime * 5.0f);
+            smoothLoadProgress = Mathf.Lerp(smoothLoadProgress, targetProgress, Time.deltaTime * 4.2f);
 
-            if (progressBarFill != null)
-                progressBarFill.fillAmount = Mathf.Clamp01(smoothLoadProgress);
+            float p01 = Mathf.Clamp01(smoothLoadProgress);
+            if (aeroBarMat != null)
+                aeroBarMat.SetFloat(ProgressId, p01);
+            else if (progressBarFill != null)
+                progressBarFill.fillAmount = p01;
+
+            if (miniGaugeMat != null)
+                miniGaugeMat.SetFloat(ProgressId, p01);
 
             if (percentText != null)
                 percentText.text = $"{Mathf.RoundToInt(smoothLoadProgress * 100f)}%";
 
-            bool ready = preloadOp == null || preloadOp.progress >= 0.895f;
+            bool ready = (preloadOp == null || preloadOp.progress >= 0.895f) && p01 >= 0.985f;
             if (statusText != null)
             {
                 statusText.text = ready
                     ? "HORIZON TELEMETRY READY"
-                    : "STREAMING VR HIGHWAY & LC 500 COCKPIT";
+                    : "LOADING HORIZON DRIVE...";
             }
 
             if (skipHintText != null)
@@ -349,6 +449,8 @@ namespace EndlessCarDriving.Core
             if (platformMat != null) Destroy(platformMat);
             if (screenMat != null) Destroy(screenMat);
             if (reflectionMat != null) Destroy(reflectionMat);
+            if (aeroBarMat != null) Destroy(aeroBarMat);
+            if (miniGaugeMat != null) Destroy(miniGaugeMat);
         }
     }
 }

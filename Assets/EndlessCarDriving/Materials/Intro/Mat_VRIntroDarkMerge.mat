@@ -29,17 +29,18 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _BlackCutHigh: 0.088
-    - _BlackCutLow: 0.016
-    - _BlackSubtract: 0.015
-    - _Contrast: 1.08
-    - _EmissionBoost: 1.55
-    - _FeatherBottom: 0.045
-    - _FeatherLeftRight: 0.17
-    - _FeatherTop: 0.16
+    - _BlackCutHigh: 0.018
+    - _BlackCutLow: 0.001
+    - _BlackSubtract: 0.002
+    - _Contrast: 1.0
+    - _EmissionBoost: 1.08
+    - _FeatherBottom: 0.055
+    - _FeatherLeftRight: 0.14
+    - _FeatherTop: 0.12
     - _IsFloorReflection: 0
     - _MasterAlpha: 1
     m_Colors:
-    - _VoidColor: {r: 0.002, g: 0.005, b: 0.012, a: 1}
+    - _FloorBlendColor: {r: 0.065, g: 0.070, b: 0.080, a: 1}
+    - _VoidColor: {r: 0.004, g: 0.007, b: 0.014, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1
