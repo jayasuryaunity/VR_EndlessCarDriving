@@ -1,0 +1,401 @@
+using UnityEngine;
+using UnityEngine.UI;
+using UnityEngine.EventSystems;
+using TMPro;
+using EndlessCarDriving.Core;
+
+namespace EndlessCarDriving.UI
+{
+    /// <summary>
+    /// Controls the 180-degree curved panoramic spatial Start UI: Logo, START RUN, Mode Cards,
+    /// Left Quests/Level/Race-Settings Wing, Right Car Turntable/Performance/Color Wheel Wing,
+    /// plus Windshield HUD and GameOver/Pause overlay.
+    /// </summary>
+    public class HorizonSpatialStartUI : MonoBehaviour
+    {
+        [Header("Spatial Menu Roots")]
+        [SerializeField] private GameObject panoramicMenuRoot;
+        [SerializeField] private GameObject windshieldHudRoot;
+        [SerializeField] private GameObject gameOverRoot;
+
+        [Header("Center Start & Mode Cards")]
+        [SerializeField] private Button startRunButton;
+        [SerializeField] private Button endlessModeButton;
+        [SerializeField] private Button timeAttackModeButton;
+        [SerializeField] private Button chaseModeButton;
+        [SerializeField] private GameObject endlessGlowFrame;
+        [SerializeField] private GameObject timeAttackGlowFrame;
+        [SerializeField] private GameObject chaseGlowFrame;
+        [SerializeField] private GameObject timeAttackLockOverlay;
+        [SerializeField] private GameObject chaseLockOverlay;
+
+        [Header("Left Wing - Daily Quests, Level & Race Settings")]
+        [SerializeField] private TMP_Text quest1ProgressText;
+        [SerializeField] private TMP_Text quest2ProgressText;
+        [SerializeField] private TMP_Text levelTitleText;
+        [SerializeField] private Image[] xpSegmentImages;
+        [SerializeField] private TMP_Text bestRecordText;
+        [SerializeField] private Button timeOfDayButton;
+        [SerializeField] private TMP_Text timeOfDayBadgeText;
+        [SerializeField] private TMP_Text timeOfDaySubText;
+        [SerializeField] private Button trafficDensityButton;
+        [SerializeField] private TMP_Text trafficBadgeText;
+        [SerializeField] private TMP_Text trafficSubText;
+
+        [Header("Right Wing - Car Preview, Performance Tune & Color")]
+        [SerializeField] private HologramCarPreview hologramPreview;
+        [SerializeField] private Button refreshCarButton;
+        [SerializeField] private TMP_Text carTuneBadgeText;
+        [SerializeField] private Image speedFillBar;
+        [SerializeField] private Image accelFillBar;
+        [SerializeField] private Image handlingFillBar;
+        [SerializeField] private Sprite segFilledSprite;
+        [SerializeField] private Sprite segTipSprite;
+        [SerializeField] private Sprite segEmptySprite;
+        [SerializeField] private Image colorWheelImage;
+        [SerializeField] private Button swatchWhiteButton;
+        [SerializeField] private Button swatchCyanButton;
+        [SerializeField] private Button swatchDarkButton;
+
+        [Header("Windshield HUD Elements")]
+        [SerializeField] private TMP_Text speedText;
+        [SerializeField] private TMP_Text gearValueText;
+        [SerializeField] private TMP_Text shiftHintText;
+        [SerializeField] private Image rpmFillBar;
+        [SerializeField] private TMP_Text nearMissText;
+        [SerializeField] private GameObject nearMissBadge;
+        [SerializeField] private TMP_Text scoreText;
+        [SerializeField] private TMP_Text distanceText;
+        [SerializeField] private Image nitroFillBar;
+
+        [Header("Game Over / Pause Elements")]
+        [SerializeField] private TMP_Text gameOverTitleCyan;
+        [SerializeField] private TMP_Text gameOverTitleWhite;
+        [SerializeField] private Button resumeOrMenuButton;
+        [SerializeField] private Button retryButton;
+
+        private EndlessGameManager gm;
+        private bool hasStarted;
+
+        private void Start()
+        {
+            if (EventSystem.current != null)
+                EventSystem.current.sendNavigationEvents = false;
+
+            gm = EndlessGameManager.Instance;
+            if (gm != null)
+            {
+                gm.OnGameStateChanged += HandleGameStateChanged;
+                gm.OnGameModeChanged += HandleModeChanged;
+                gm.OnTimeOfDayChanged += HandleTimeOfDayChanged;
+                gm.OnTrafficDensityChanged += HandleTrafficChanged;
+                gm.OnTunePresetChanged += HandleTuneChanged;
+                gm.OnProgressionUpdated += RefreshLeftWingProgression;
+            }
+
+            if (startRunButton != null) startRunButton.onClick.AddListener(() => gm?.StartDrive());
+            if (endlessModeButton != null) endlessModeButton.onClick.AddListener(() => gm?.SetGameMode(DriveGameMode.Endless));
+            if (timeAttackModeButton != null) timeAttackModeButton.onClick.AddListener(() => gm?.SetGameMode(DriveGameMode.TimeAttack));
+            if (chaseModeButton != null) chaseModeButton.onClick.AddListener(() => gm?.SetGameMode(DriveGameMode.Chase));
+
+            if (timeOfDayButton != null) timeOfDayButton.onClick.AddListener(() => gm?.CycleTimeOfDay());
+            if (trafficDensityButton != null) trafficDensityButton.onClick.AddListener(() => gm?.CycleTrafficDensity());
+
+            if (refreshCarButton != null) refreshCarButton.onClick.AddListener(() =>
+            {
+                gm?.CycleTunePreset();
+                hologramPreview?.TriggerSpinOrReset();
+            });
+
+            if (swatchWhiteButton != null) swatchWhiteButton.onClick.AddListener(() => PickColor(new Color(0.92f, 0.94f, 0.97f, 1f)));
+            if (swatchCyanButton != null) swatchCyanButton.onClick.AddListener(() => PickColor(new Color(0.20f, 0.72f, 0.96f, 1f)));
+            if (swatchDarkButton != null) swatchDarkButton.onClick.AddListener(() => PickColor(new Color(0.14f, 0.17f, 0.22f, 1f)));
+
+            SetupColorWheelInteraction();
+
+            if (retryButton != null) retryButton.onClick.AddListener(() => gm?.RetryDrive());
+            if (resumeOrMenuButton != null) resumeOrMenuButton.onClick.AddListener(() =>
+            {
+                if (gm != null && gm.CurrentState == GameState.Paused) gm.TogglePause();
+                else gm?.ReturnToMenu();
+            });
+
+            if (gm != null)
+            {
+                ApplyModeLockStates();
+                HandleModeChanged(gm.GameMode);
+                HandleTimeOfDayChanged(gm.TimeOfDay);
+                HandleTrafficChanged(gm.TrafficDensity);
+                HandleTuneChanged(gm.TunePreset);
+                hologramPreview?.ApplyColor(gm.SelectedCarColor);
+                RefreshLeftWingProgression();
+                HandleGameStateChanged(gm.CurrentState);
+            }
+            hasStarted = true;
+        }
+
+        private void OnDestroy()
+        {
+            if (gm != null)
+            {
+                gm.OnGameStateChanged -= HandleGameStateChanged;
+                gm.OnGameModeChanged -= HandleModeChanged;
+                gm.OnTimeOfDayChanged -= HandleTimeOfDayChanged;
+                gm.OnTrafficDensityChanged -= HandleTrafficChanged;
+                gm.OnTunePresetChanged -= HandleTuneChanged;
+                gm.OnProgressionUpdated -= RefreshLeftWingProgression;
+            }
+        }
+
+        private void Update()
+        {
+            if (gm == null || gm.CurrentState != GameState.Playing) return;
+
+            if (scoreText != null)
+                scoreText.text = Mathf.FloorToInt(gm.Score).ToString("N0");
+
+            if (distanceText != null)
+            {
+                distanceText.text = gm.GameMode == DriveGameMode.TimeAttack
+                    ? $"{gm.DistanceKm:0.0} KM  •  {Mathf.CeilToInt(gm.ModeTimeRemaining)}S"
+                    : $"{gm.DistanceKm:0.0} KM";
+            }
+
+            if (nearMissText != null && nearMissBadge != null)
+            {
+                bool hasCombo = gm.NearMissCombo > 0;
+                nearMissBadge.SetActive(hasCombo);
+                if (hasCombo)
+                    nearMissText.text = $"x{gm.NearMissCombo}";
+            }
+        }
+
+        public void UpdateTelemetry(float speedKmh, float nitroNormalized)
+            => UpdateTelemetry(speedKmh, nitroNormalized, "N", 0.12f, false, false);
+
+        public void UpdateTelemetry(float speedKmh, float nitroNormalized, string gearLabel, float rpmNormalized, bool showShiftHint, bool nitroActive = false)
+        {
+            if (speedText != null)
+                speedText.text = Mathf.RoundToInt(Mathf.Abs(speedKmh)).ToString();
+
+            if (gearValueText != null)
+            {
+                gearValueText.text = gearLabel;
+                gearValueText.color = gearLabel == "R"
+                    ? new Color(1f, 0.36f, 0.28f, 1f)
+                    : (gearLabel == "N" || gearLabel == "P"
+                        ? new Color(0.55f, 0.92f, 1f, 1f)
+                        : (gearLabel.StartsWith("D")
+                            ? new Color(0.32f, 0.96f, 0.68f, 1f)
+                            : new Color(1f, 0.78f, 0.24f, 1f)));
+            }
+
+            if (rpmFillBar != null)
+            {
+                float rNorm = Mathf.Clamp01(rpmNormalized);
+                rpmFillBar.fillAmount = rNorm;
+                rpmFillBar.color = rNorm > 0.86f
+                    ? new Color(1f, 0.30f, 0.22f, 1f)
+                    : new Color(0.45f, 0.90f, 1f, 1f);
+            }
+
+            if (shiftHintText != null)
+                shiftHintText.gameObject.SetActive(showShiftHint);
+
+            if (nitroFillBar != null)
+            {
+                nitroFillBar.fillAmount = Mathf.Clamp01(nitroNormalized);
+                nitroFillBar.color = nitroActive ? new Color(0.32f, 0.96f, 1f, 1f) : Color.white;
+            }
+        }
+
+        private void SetupColorWheelInteraction()
+        {
+            if (colorWheelImage == null) return;
+            var trigger = colorWheelImage.GetComponent<EventTrigger>();
+            if (trigger == null) trigger = colorWheelImage.gameObject.AddComponent<EventTrigger>();
+
+            void HandleWheelEvent(BaseEventData data)
+            {
+                if (data is PointerEventData ped && RectTransformUtility.ScreenPointToLocalPointInRectangle(
+                    colorWheelImage.rectTransform, ped.position, ped.pressEventCamera, out Vector2 localPt))
+                {
+                    float angle = Mathf.Atan2(-localPt.y, localPt.x);
+                    float hue = ((angle / (2f * Mathf.PI)) + 1f) % 1f;
+                    PickColor(Color.HSVToRGB(hue, 0.88f, 0.94f));
+                }
+            }
+
+            var downEntry = new EventTrigger.Entry { eventID = EventTriggerType.PointerDown };
+            downEntry.callback.AddListener(HandleWheelEvent);
+            trigger.triggers.Add(downEntry);
+
+            var dragEntry = new EventTrigger.Entry { eventID = EventTriggerType.Drag };
+            dragEntry.callback.AddListener(HandleWheelEvent);
+            trigger.triggers.Add(dragEntry);
+
+            var clickEntry = new EventTrigger.Entry { eventID = EventTriggerType.PointerClick };
+            clickEntry.callback.AddListener(HandleWheelEvent);
+            trigger.triggers.Add(clickEntry);
+        }
+
+        private void PickColor(Color col)
+        {
+            gm?.SetCarColor(col);
+            hologramPreview?.ApplyColor(col);
+        }
+
+        private void RefreshLeftWingProgression()
+        {
+            if (gm == null) return;
+
+            Color completeAmber = new Color(0.98f, 0.72f, 0.28f, 1f);
+            Color progressIce = new Color(0.76f, 0.93f, 1f, 1f);
+
+            if (quest1ProgressText != null)
+            {
+                bool q1Done = gm.QuestOvertakes >= EndlessGameManager.OvertakeQuestTarget;
+                quest1ProgressText.text = q1Done ? "[COMPLETE]" : $"[{gm.QuestOvertakes}/{EndlessGameManager.OvertakeQuestTarget}]";
+                quest1ProgressText.color = q1Done ? completeAmber : progressIce;
+            }
+
+            if (quest2ProgressText != null)
+            {
+                float q2Meters = Mathf.Max(gm.QuestDistanceMeters, gm.BestDistanceKm * 1000f);
+                bool q2Done = gm.QuestDistanceCompleted || q2Meters >= EndlessGameManager.DistanceQuestTargetMeters;
+                int meters = Mathf.FloorToInt(q2Meters);
+                quest2ProgressText.text = q2Done ? "[COMPLETE]" : $"[{meters:N0}/5,000m]";
+                quest2ProgressText.color = q2Done ? completeAmber : progressIce;
+            }
+
+            if (levelTitleText != null)
+            {
+                levelTitleText.richText = true;
+                levelTitleText.text = $"<color=#F8B84E>LEVEL {gm.PlayerLevel}:</color> <color=#F2F7FC>{gm.PlayerRankTitle}</color>";
+            }
+
+            ApplySegmentBar(xpSegmentImages, gm.LevelProgress01);
+
+            if (bestRecordText != null)
+                bestRecordText.text = $"Best: {gm.BestDistanceKm:0.0} KM";
+        }
+
+        private void HandleTimeOfDayChanged(TimeOfDayMode mode)
+        {
+            if (timeOfDayBadgeText != null)
+                timeOfDayBadgeText.text = mode == TimeOfDayMode.Sunset ? "Sunset" : (mode == TimeOfDayMode.Night ? "Night" : "Day");
+            if (timeOfDaySubText != null)
+                timeOfDaySubText.text = mode == TimeOfDayMode.Sunset ? "Golden Highway" : (mode == TimeOfDayMode.Night ? "Midnight Neon" : "Coastal Daylight");
+        }
+
+        private void HandleTrafficChanged(TrafficDensityMode mode)
+        {
+            if (trafficBadgeText != null)
+                trafficBadgeText.text = mode == TrafficDensityMode.Light ? "Light" : (mode == TrafficDensityMode.Normal ? "Normal" : "Rush");
+            if (trafficSubText != null)
+                trafficSubText.text = mode == TrafficDensityMode.Light ? "Open Lanes (0.7x)" : (mode == TrafficDensityMode.Normal ? "Highway Flow (1.0x)" : "Heavy Traffic (1.5x)");
+        }
+
+        private void HandleTuneChanged(DriveTunePreset preset)
+        {
+            if (gm == null) return;
+            if (carTuneBadgeText != null)
+            {
+                carTuneBadgeText.text = preset == DriveTunePreset.Comfort ? "LEXUS LC 500 WALD • COMFORT"
+                    : (preset == DriveTunePreset.SportPlus ? "LEXUS LC 500 WALD • SPORT S+" : "LEXUS LC 500 WALD • TRACK PRO");
+            }
+            if (speedFillBar != null) speedFillBar.fillAmount = Mathf.Clamp01(gm.SpeedStatLevel / 6f);
+            if (accelFillBar != null) accelFillBar.fillAmount = Mathf.Clamp01(gm.AccelStatLevel / 6f);
+            if (handlingFillBar != null) handlingFillBar.fillAmount = Mathf.Clamp01(gm.HandlingStatLevel / 6f);
+        }
+
+        private void ApplySegmentBar(Image[] segments, float levelProgress01)
+        {
+            if (segments == null || segments.Length == 0 || segFilledSprite == null || segEmptySprite == null) return;
+
+            bool isDualRow = segments.Length >= 16 && (segments.Length % 2 == 0);
+            int colCount = isDualRow ? segments.Length / 2 : segments.Length;
+            float exactCols = Mathf.Clamp01(levelProgress01) * colCount;
+            int fullCols = Mathf.FloorToInt(exactCols);
+            bool hasTip = (exactCols - fullCols) >= 0.15f && fullCols < colCount && segTipSprite != null;
+
+            for (int c = 0; c < colCount; c++)
+            {
+                Sprite sp = c < fullCols ? segFilledSprite : ((hasTip && c == fullCols) ? segTipSprite : segEmptySprite);
+                if (segments[c] != null) segments[c].sprite = sp;
+                if (isDualRow && segments[c + colCount] != null) segments[c + colCount].sprite = sp;
+            }
+        }
+
+        private void ApplyModeLockStates()
+        {
+            bool taUnlocked = gm != null && gm.IsModeUnlocked(DriveGameMode.TimeAttack);
+            bool chUnlocked = gm != null && gm.IsModeUnlocked(DriveGameMode.Chase);
+
+            ConfigureModeCardLock(timeAttackModeButton, timeAttackLockOverlay, timeAttackGlowFrame, taUnlocked);
+            ConfigureModeCardLock(chaseModeButton, chaseLockOverlay, chaseGlowFrame, chUnlocked);
+        }
+
+        private static void ConfigureModeCardLock(Button btn, GameObject lockOverlay, GameObject glowFrame, bool unlocked)
+        {
+            if (btn != null)
+            {
+                btn.interactable = unlocked;
+                var hoverGlow = btn.GetComponent<SpatialButtonHoverGlow>();
+                if (hoverGlow != null) hoverGlow.enabled = unlocked;
+            }
+            if (lockOverlay != null) lockOverlay.SetActive(!unlocked);
+            if (!unlocked && glowFrame != null) glowFrame.SetActive(false);
+        }
+
+        private void HandleModeChanged(DriveGameMode mode)
+        {
+            bool taUnlocked = gm == null || gm.IsModeUnlocked(DriveGameMode.TimeAttack);
+            bool chUnlocked = gm == null || gm.IsModeUnlocked(DriveGameMode.Chase);
+            if (endlessGlowFrame != null) endlessGlowFrame.SetActive(mode == DriveGameMode.Endless);
+            if (timeAttackGlowFrame != null) timeAttackGlowFrame.SetActive(taUnlocked && mode == DriveGameMode.TimeAttack);
+            if (chaseGlowFrame != null) chaseGlowFrame.SetActive(chUnlocked && mode == DriveGameMode.Chase);
+        }
+
+        private void HandleGameStateChanged(GameState state)
+        {
+            if (EventSystem.current != null)
+            {
+                EventSystem.current.sendNavigationEvents = false;
+                if (state == GameState.Playing)
+                    EventSystem.current.SetSelectedGameObject(null);
+            }
+
+            if (panoramicMenuRoot != null)
+                panoramicMenuRoot.SetActive(state == GameState.Menu);
+
+            if (windshieldHudRoot != null)
+                windshieldHudRoot.SetActive(state == GameState.Playing || state == GameState.Paused);
+
+            if (gameOverRoot != null)
+                gameOverRoot.SetActive(state == GameState.GameOver || state == GameState.Paused);
+
+            if (state == GameState.Menu)
+            {
+                RefreshLeftWingProgression();
+                Canvas.ForceUpdateCanvases();
+                if (hasStarted && Application.isPlaying && Time.frameCount > 0 && UnityEngine.Rendering.RenderPipelineManager.currentPipeline != null)
+                {
+                    foreach (var bridge in GetComponentsInChildren<CurvedUIBridge>(true))
+                        bridge.RenderNow();
+                }
+            }
+
+            if (state == GameState.Paused)
+            {
+                if (gameOverTitleCyan != null) gameOverTitleCyan.text = "PAUSED";
+                if (gameOverTitleWhite != null) gameOverTitleWhite.text = "/ DRIVE";
+            }
+            else if (state == GameState.GameOver)
+            {
+                if (gameOverTitleCyan != null) gameOverTitleCyan.text = "GAME";
+                if (gameOverTitleWhite != null) gameOverTitleWhite.text = "/ OVER";
+            }
+        }
+    }
+}

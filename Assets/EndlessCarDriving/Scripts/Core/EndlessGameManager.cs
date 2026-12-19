@@ -1,0 +1,406 @@
+using System;
+using UnityEngine;
+
+namespace EndlessCarDriving.Core
+{
+    public enum GameState
+    {
+        Menu,
+        Playing,
+        Paused,
+        GameOver
+    }
+
+    public enum DriveGameMode
+    {
+        Endless,
+        TimeAttack,
+        Chase
+    }
+
+    public enum TimeOfDayMode
+    {
+        Day,
+        Sunset,
+        Night
+    }
+
+    public enum TrafficDensityMode
+    {
+        Light,
+        Normal,
+        RushHour
+    }
+
+    public enum DriveTunePreset
+    {
+        Comfort,
+        SportPlus,
+        TrackPro
+    }
+
+    /// <summary>
+    /// Central game state, mode rules, progression quests/XP, world lighting/traffic settings,
+    /// vehicle tune presets, and paint customization for Horizon Drive VR.
+    /// </summary>
+    public class EndlessGameManager : MonoBehaviour
+    {
+        public static EndlessGameManager Instance { get; private set; }
+
+        private const string HighScoreKey = "EndlessVR_HighScore";
+        private const string BestDistKey = "EndlessVR_BestDistanceKm";
+        private const string XpKey = "EndlessVR_PlayerXP";
+        private const string QuestOvertakesKey = "EndlessVR_QuestOvertakes";
+        private const string QuestDistDoneKey = "EndlessVR_QuestDistDone";
+        private const string QuestDistMetersKey = "EndlessVR_QuestDistMeters";
+        private const string TimeOfDayKey = "EndlessVR_TimeOfDay";
+        private const string TrafficKey = "EndlessVR_Traffic";
+        private const string TuneKey = "EndlessVR_TunePreset";
+        private const string ColorRKey = "EndlessVR_CarColR";
+        private const string ColorGKey = "EndlessVR_CarColG";
+        private const string ColorBKey = "EndlessVR_CarColB";
+
+        public const int OvertakeQuestTarget = 15;
+        public const float DistanceQuestTargetMeters = 5000f;
+        private const int XpPerLevel = 1000;
+
+        [Header("Mode Unlocks")]
+        [SerializeField] private bool timeAttackUnlocked = false;
+        [SerializeField] private bool chaseUnlocked = false;
+
+        [Header("Current State")]
+        [SerializeField] private GameState currentState = GameState.Menu;
+        [SerializeField] private DriveGameMode gameMode = DriveGameMode.Endless;
+        [SerializeField] private TimeOfDayMode timeOfDay = TimeOfDayMode.Sunset;
+        [SerializeField] private TrafficDensityMode trafficDensity = TrafficDensityMode.Normal;
+        [SerializeField] private DriveTunePreset tunePreset = DriveTunePreset.SportPlus;
+        [SerializeField] private Color selectedCarColor = new Color(0.22f, 0.72f, 0.96f, 1f);
+
+        [Header("Run Stats")]
+        [SerializeField] private float score;
+        [SerializeField] private float distanceKm;
+        [SerializeField] private float topSpeedKmh;
+        [SerializeField] private int nearMissCombo;
+        [SerializeField] private float modeTimeRemaining = 60f;
+        [SerializeField] private float highScore;
+        [SerializeField] private float bestDistanceKm;
+
+        [Header("Progression & Quests")]
+        [SerializeField] private int totalXp = 13700;
+        [SerializeField] private int questOvertakes = 0;
+        [SerializeField] private float questDistanceMeters = 0f;
+        [SerializeField] private bool questDistanceCompleted;
+
+        private Light cachedSunLight;
+
+        public GameState CurrentState => currentState;
+        public DriveGameMode GameMode => gameMode;
+        public TimeOfDayMode TimeOfDay => timeOfDay;
+        public TrafficDensityMode TrafficDensity => trafficDensity;
+        public DriveTunePreset TunePreset => tunePreset;
+        public Color SelectedCarColor => selectedCarColor;
+        public float Score => score;
+        public float DistanceKm => distanceKm;
+        public float TopSpeedKmh => topSpeedKmh;
+        public int NearMissCombo => nearMissCombo;
+        public float ModeTimeRemaining => modeTimeRemaining;
+        public float HighScore => highScore;
+        public float BestDistanceKm => bestDistanceKm;
+
+        public int TotalXp => totalXp;
+        public int PlayerLevel => Mathf.Max(1, (totalXp / XpPerLevel) + 1);
+        public float LevelProgress01 => Mathf.Clamp01((totalXp % XpPerLevel) / (float)XpPerLevel);
+        public int XpSegmentsFilled => Mathf.Clamp((totalXp % XpPerLevel) / (XpPerLevel / 10), 0, 10);
+        public int QuestOvertakes => questOvertakes;
+        public float QuestDistanceMeters => questDistanceMeters;
+        public bool QuestDistanceCompleted => questDistanceCompleted || (questDistanceMeters >= DistanceQuestTargetMeters) || (distanceKm * 1000f >= DistanceQuestTargetMeters);
+
+        public int SpeedStatLevel => tunePreset == DriveTunePreset.Comfort ? 4 : (tunePreset == DriveTunePreset.SportPlus ? 5 : 6);
+        public int AccelStatLevel => tunePreset == DriveTunePreset.Comfort ? 4 : (tunePreset == DriveTunePreset.SportPlus ? 4 : 6);
+        public int HandlingStatLevel => tunePreset == DriveTunePreset.Comfort ? 5 : (tunePreset == DriveTunePreset.SportPlus ? 5 : 6);
+
+        public float TopSpeedMultiplier => tunePreset == DriveTunePreset.Comfort ? 0.90f : (tunePreset == DriveTunePreset.SportPlus ? 1.00f : 1.15f);
+        public float AccelMultiplier => tunePreset == DriveTunePreset.Comfort ? 0.92f : (tunePreset == DriveTunePreset.SportPlus ? 1.00f : 1.20f);
+        public float HandlingMultiplier => tunePreset == DriveTunePreset.Comfort ? 1.00f : (tunePreset == DriveTunePreset.SportPlus ? 1.08f : 1.18f);
+        public float TrafficSpawnMultiplier => trafficDensity == TrafficDensityMode.Light ? 0.65f : (trafficDensity == TrafficDensityMode.Normal ? 1.0f : 1.55f);
+
+        public string PlayerRankTitle
+        {
+            get
+            {
+                int lvl = PlayerLevel;
+                if (lvl >= 20) return "APEX LEGEND";
+                if (lvl >= 14) return "SPEED DEMON";
+                if (lvl >= 8) return "HIGHWAY ACE";
+                if (lvl >= 4) return "STREET RACER";
+                return "ROOKIE DRIVER";
+            }
+        }
+
+        public event Action<GameState> OnGameStateChanged;
+        public event Action<DriveGameMode> OnGameModeChanged;
+        public event Action<TimeOfDayMode> OnTimeOfDayChanged;
+        public event Action<TrafficDensityMode> OnTrafficDensityChanged;
+        public event Action<DriveTunePreset> OnTunePresetChanged;
+        public event Action<Color> OnCarColorChanged;
+        public event Action OnProgressionUpdated;
+
+        private void Awake()
+        {
+            if (Instance != null && Instance != this)
+            {
+                Destroy(gameObject);
+                return;
+            }
+            Instance = this;
+
+            highScore = PlayerPrefs.GetFloat(HighScoreKey, 0f);
+            bestDistanceKm = PlayerPrefs.GetFloat(BestDistKey, 0f);
+            totalXp = PlayerPrefs.GetInt(XpKey, 13700);
+            questOvertakes = PlayerPrefs.GetInt(QuestOvertakesKey, 0);
+            questDistanceMeters = PlayerPrefs.GetFloat(QuestDistMetersKey, 0f);
+            questDistanceCompleted = PlayerPrefs.GetInt(QuestDistDoneKey, 0) == 1 || questDistanceMeters >= DistanceQuestTargetMeters;
+
+            timeOfDay = (TimeOfDayMode)Mathf.Clamp(PlayerPrefs.GetInt(TimeOfDayKey, (int)TimeOfDayMode.Sunset), 0, 2);
+            trafficDensity = (TrafficDensityMode)Mathf.Clamp(PlayerPrefs.GetInt(TrafficKey, (int)TrafficDensityMode.Normal), 0, 2);
+            tunePreset = (DriveTunePreset)Mathf.Clamp(PlayerPrefs.GetInt(TuneKey, (int)DriveTunePreset.SportPlus), 0, 2);
+            if (!IsModeUnlocked(gameMode)) gameMode = DriveGameMode.Endless;
+
+            if (PlayerPrefs.HasKey(ColorRKey))
+            {
+                selectedCarColor = new Color(
+                    PlayerPrefs.GetFloat(ColorRKey, 0.22f),
+                    PlayerPrefs.GetFloat(ColorGKey, 0.72f),
+                    PlayerPrefs.GetFloat(ColorBKey, 0.96f),
+                    1f);
+            }
+        }
+
+        private void Start()
+        {
+            ApplyEnvironmentLighting();
+            OnCarColorChanged?.Invoke(selectedCarColor);
+            OnProgressionUpdated?.Invoke();
+            SetState(GameState.Menu);
+        }
+
+        private void Update()
+        {
+            if (currentState != GameState.Playing) return;
+
+            if (gameMode == DriveGameMode.TimeAttack)
+            {
+                modeTimeRemaining -= Time.deltaTime;
+                if (modeTimeRemaining <= 0f)
+                {
+                    modeTimeRemaining = 0f;
+                    TriggerGameOver();
+                }
+            }
+        }
+
+        public void StartDrive()
+        {
+            score = 0f;
+            distanceKm = 0f;
+            topSpeedKmh = 0f;
+            nearMissCombo = 0;
+            modeTimeRemaining = gameMode == DriveGameMode.TimeAttack ? 60f : 0f;
+            Time.timeScale = 1f;
+            SetState(GameState.Playing);
+        }
+
+        public void RetryDrive() => StartDrive();
+
+        public void ReturnToMenu()
+        {
+            Time.timeScale = 1f;
+            SetState(GameState.Menu);
+        }
+
+        public void TogglePause()
+        {
+            if (currentState == GameState.Playing)
+            {
+                Time.timeScale = 0f;
+                SetState(GameState.Paused);
+            }
+            else if (currentState == GameState.Paused)
+            {
+                Time.timeScale = 1f;
+                SetState(GameState.Playing);
+            }
+        }
+
+        public void TriggerGameOver()
+        {
+            if (currentState == GameState.GameOver) return;
+            if (score > highScore)
+            {
+                highScore = score;
+                PlayerPrefs.SetFloat(HighScoreKey, highScore);
+            }
+            if (distanceKm > bestDistanceKm)
+            {
+                bestDistanceKm = distanceKm;
+                PlayerPrefs.SetFloat(BestDistKey, bestDistanceKm);
+            }
+
+            // Award real XP for completed drive (meters + near misses)
+            int runXp = Mathf.Max(25, Mathf.RoundToInt(distanceKm * 120f) + nearMissCombo * 25);
+            AwardXp(runXp);
+
+            PlayerPrefs.SetFloat(QuestDistMetersKey, questDistanceMeters);
+            PlayerPrefs.Save();
+            OnProgressionUpdated?.Invoke();
+            SetState(GameState.GameOver);
+        }
+
+        public bool IsModeUnlocked(DriveGameMode mode) =>
+            mode == DriveGameMode.Endless ||
+            (mode == DriveGameMode.TimeAttack && timeAttackUnlocked) ||
+            (mode == DriveGameMode.Chase && chaseUnlocked);
+
+        public void SetGameMode(DriveGameMode mode)
+        {
+            if (!IsModeUnlocked(mode)) return;
+            gameMode = mode;
+            OnGameModeChanged?.Invoke(gameMode);
+        }
+
+        public void SetTimeOfDay(TimeOfDayMode mode)
+        {
+            timeOfDay = mode;
+            PlayerPrefs.SetInt(TimeOfDayKey, (int)timeOfDay);
+            ApplyEnvironmentLighting();
+            OnTimeOfDayChanged?.Invoke(timeOfDay);
+        }
+
+        public void CycleTimeOfDay() => SetTimeOfDay((TimeOfDayMode)(((int)timeOfDay + 1) % 3));
+
+        public void SetTrafficDensity(TrafficDensityMode mode)
+        {
+            trafficDensity = mode;
+            PlayerPrefs.SetInt(TrafficKey, (int)trafficDensity);
+            OnTrafficDensityChanged?.Invoke(trafficDensity);
+        }
+
+        public void CycleTrafficDensity() => SetTrafficDensity((TrafficDensityMode)(((int)trafficDensity + 1) % 3));
+
+        public void SetTunePreset(DriveTunePreset preset)
+        {
+            tunePreset = preset;
+            PlayerPrefs.SetInt(TuneKey, (int)tunePreset);
+            OnTunePresetChanged?.Invoke(tunePreset);
+        }
+
+        public void CycleTunePreset() => SetTunePreset((DriveTunePreset)(((int)tunePreset + 1) % 3));
+
+        public void SetCarColor(Color color)
+        {
+            selectedCarColor = color;
+            PlayerPrefs.SetFloat(ColorRKey, color.r);
+            PlayerPrefs.SetFloat(ColorGKey, color.g);
+            PlayerPrefs.SetFloat(ColorBKey, color.b);
+            OnCarColorChanged?.Invoke(selectedCarColor);
+        }
+
+        public void AddRunProgress(float deltaDistanceKm, float currentSpeedKmh, float deltaScore)
+        {
+            if (currentState != GameState.Playing) return;
+            float safeDeltaKm = Mathf.Max(0f, deltaDistanceKm);
+            distanceKm += safeDeltaKm;
+            questDistanceMeters += safeDeltaKm * 1000f;
+            float modeMult = gameMode == DriveGameMode.Chase ? 1.5f : 1.0f;
+            score += deltaScore * modeMult;
+            if (currentSpeedKmh > topSpeedKmh) topSpeedKmh = currentSpeedKmh;
+
+            if (!questDistanceCompleted && (questDistanceMeters >= DistanceQuestTargetMeters || distanceKm * 1000f >= DistanceQuestTargetMeters))
+            {
+                questDistanceCompleted = true;
+                PlayerPrefs.SetInt(QuestDistDoneKey, 1);
+                PlayerPrefs.SetFloat(QuestDistMetersKey, questDistanceMeters);
+                AwardXp(300);
+                OnProgressionUpdated?.Invoke();
+            }
+        }
+
+        public void RegisterNearMiss(float bonusScore = 250f)
+        {
+            if (currentState != GameState.Playing) return;
+            nearMissCombo++;
+            float modeMult = gameMode == DriveGameMode.Chase ? 1.5f : 1.0f;
+            score += bonusScore * nearMissCombo * modeMult;
+
+            if (gameMode == DriveGameMode.TimeAttack)
+                modeTimeRemaining = Mathf.Min(99f, modeTimeRemaining + 4f);
+
+            bool wasComplete = questOvertakes >= OvertakeQuestTarget;
+            questOvertakes++;
+            PlayerPrefs.SetInt(QuestOvertakesKey, questOvertakes);
+            if (!wasComplete && questOvertakes >= OvertakeQuestTarget)
+                AwardXp(250);
+            OnProgressionUpdated?.Invoke();
+        }
+
+        public void ResetNearMissCombo() => nearMissCombo = 0;
+
+        private void AwardXp(int amount)
+        {
+            if (amount <= 0) return;
+            totalXp += amount;
+            PlayerPrefs.SetInt(XpKey, totalXp);
+        }
+
+        public void ApplyEnvironmentLighting()
+        {
+            if (cachedSunLight == null)
+            {
+                foreach (var l in FindObjectsByType<Light>())
+                {
+                    if (l.type == LightType.Directional) { cachedSunLight = l; break; }
+                }
+            }
+
+            if (timeOfDay == TimeOfDayMode.Sunset)
+            {
+                if (cachedSunLight != null)
+                {
+                    cachedSunLight.transform.rotation = Quaternion.Euler(14f, -25f, 0f);
+                    cachedSunLight.color = new Color(1.0f, 0.72f, 0.45f);
+                    cachedSunLight.intensity = 1.45f;
+                }
+                RenderSettings.ambientLight = new Color(0.32f, 0.25f, 0.30f);
+                RenderSettings.fogColor = new Color(0.55f, 0.42f, 0.38f);
+            }
+            else if (timeOfDay == TimeOfDayMode.Night)
+            {
+                if (cachedSunLight != null)
+                {
+                    cachedSunLight.transform.rotation = Quaternion.Euler(28f, -40f, 0f);
+                    cachedSunLight.color = new Color(0.45f, 0.62f, 0.95f);
+                    cachedSunLight.intensity = 0.45f;
+                }
+                RenderSettings.ambientLight = new Color(0.08f, 0.12f, 0.22f);
+                RenderSettings.fogColor = new Color(0.05f, 0.08f, 0.16f);
+            }
+            else
+            {
+                if (cachedSunLight != null)
+                {
+                    cachedSunLight.transform.rotation = Quaternion.Euler(52f, -30f, 0f);
+                    cachedSunLight.color = new Color(1.0f, 0.97f, 0.92f);
+                    cachedSunLight.intensity = 1.8f;
+                }
+                RenderSettings.ambientLight = new Color(0.42f, 0.48f, 0.56f);
+                RenderSettings.fogColor = new Color(0.68f, 0.78f, 0.88f);
+            }
+        }
+
+        private void SetState(GameState newState)
+        {
+            currentState = newState;
+            OnGameStateChanged?.Invoke(currentState);
+        }
+    }
+}

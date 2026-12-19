@@ -1,0 +1,597 @@
+using System;
+using UnityEngine;
+using EndlessCarDriving.Core;
+using EndlessCarDriving.UI;
+
+namespace EndlessCarDriving.Vehicle
+{
+    /// <summary>
+    /// 4-Wheel Lexus LC 500 5.0L NA V8 VR Car Controller integrating realistic WheelCollider
+    /// suspension/grip, Direct-Shift 10-speed Auto (D) + Manual (M1..M10) + P/R/N transmission,
+    /// Right Trigger gas, Left Trigger brakes, Right Controller A/B Nitrous,
+    /// VR steering wheel grab + thumbstick/keyboard assist, and live cluster + HUD telemetry.
+    /// </summary>
+    [RequireComponent(typeof(Rigidbody))]
+    public class VRCarController : MonoBehaviour
+    {
+        // Lexus LC 500 Direct-Shift 10-speed ratios indexed by gear + 1: [-1:R, 0:N/P, 1..10:Forward]
+        private static readonly float[] GearRatios10 =
+        {
+            -3.52f, 0f,
+            4.85f, 3.24f, 2.38f, 1.88f, 1.56f, 1.35f, 1.21f, 1.13f, 1.07f, 1.02f
+        };
+        private static readonly float[] GearMaxSpeedKmh10 =
+        {
+            58f, 0f,
+            72f, 108f, 146f, 186f, 224f, 258f, 282f, 300f, 314f, 328f
+        };
+
+        // Legacy 6-speed fallback ratios
+        private static readonly float[] GearRatios6 = { -3.40f, 0f, 3.82f, 2.36f, 1.68f, 1.28f, 1.00f, 0.82f };
+        private static readonly float[] GearMaxSpeedKmh6 = { 52f, 0f, 62f, 102f, 148f, 198f, 248f, 295f };
+
+        [Header("Core Components")]
+        [SerializeField] private Rigidbody carRb;
+        [SerializeField] private VRSteeringWheel steeringWheel;
+        [SerializeField] private VRGearShifter gearShifter;
+
+        [Header("4-Wheel Colliders")]
+        [SerializeField] private WheelCollider wheelFL;
+        [SerializeField] private WheelCollider wheelFR;
+        [SerializeField] private WheelCollider wheelRL;
+        [SerializeField] private WheelCollider wheelRR;
+
+        [Header("Visual Wheels & Calipers (Non-Reparented Rigid Transforms)")]
+        [SerializeField] private Transform[] visualWheels = new Transform[4];
+        [SerializeField] private Transform[] visualCalipers = new Transform[4];
+
+        [Header("LC 500 5.0L V8 Dynamics")]
+        [SerializeField] private float peakEngineTorqueNm = 560f;
+        [SerializeField] private float finalDriveRatio = 3.20f;
+        [SerializeField] private float maxBrakeTorqueNm = 4800f;
+        [SerializeField] private float maxFrontSteerAngle = 33f;
+        [SerializeField] private float antiRollStiffness = 8600f;
+        [SerializeField] private float downforcePerMs = 26f;
+        [SerializeField] private float idleRpm = 720f;
+        [SerializeField] private float redlineRpm = 7300f;
+
+        [Header("Nitrous Oxide (NOS)")]
+        [SerializeField] private float nitroTorqueMult = 1.50f;
+        [SerializeField] private float nitroForwardForceN = 4800f;
+        [SerializeField] private float nitroDrainPerSec = 0.28f;
+        [SerializeField] private float nitroRechargePerSec = 0.11f;
+
+        private EndlessGameManager gm;
+        private HorizonSpatialStartUI cockpitUI;
+        private Vector3 startPosition;
+        private Quaternion startRotation;
+        private Vector3[] wheelRestCarPos = new Vector3[4];
+        private Vector3[] caliperRestCarPos = new Vector3[4];
+        private Quaternion[] wheelRestCarRot = new Quaternion[4];
+        private Quaternion[] caliperRestCarRot = new Quaternion[4];
+        private float[] wheelRestCenterY = new float[4];
+        private float[] wheelSpinAngles = new float[4];
+        private bool visualsCached;
+
+        private float currentRpm = 720f;
+        private float currentThrottle;
+        private float nitroNormalized = 1f;
+        private bool nitroActive;
+        private int activeForwardGear = 1;
+        private int prevEffectiveGear;
+        private float autoShiftCooldownUntil;
+        private float shiftCutUntil;
+        private float downshiftBlipBoost;
+        private GameState lastKnownState = GameState.Menu;
+
+        // Optional script-driven test input overrides for deterministic Play Mode physics verification
+        private bool overrideInputsActive;
+        private float overrideThrottle;
+        private float overrideBrake;
+        private bool overrideNitro;
+
+        public float CurrentSpeedKmh { get; private set; }
+        public float CurrentRpm => currentRpm;
+        public float CurrentThrottle => currentThrottle;
+        public float NitroNormalized => nitroNormalized;
+        public bool IsNitroActive => nitroActive;
+        public int CurrentGear => gearShifter != null ? gearShifter.CurrentGear : 0;
+        public int EffectiveForwardGear => prevEffectiveGear;
+
+        public event Action<int, int, bool> OnGearShifted;
+
+        public void Configure(
+            Rigidbody rb,
+            VRSteeringWheel steerCtrl,
+            VRGearShifter shifterCtrl,
+            WheelCollider fl, WheelCollider fr, WheelCollider rl, WheelCollider rr,
+            Transform wFL, Transform wFR, Transform wRL, Transform wRR,
+            Transform cFL, Transform cFR, Transform cRL, Transform cRR)
+        {
+            carRb = rb;
+            steeringWheel = steerCtrl;
+            gearShifter = shifterCtrl;
+            wheelFL = fl; wheelFR = fr; wheelRL = rl; wheelRR = rr;
+            visualWheels = new[] { wFL, wFR, wRL, wRR };
+            visualCalipers = new[] { cFL, cFR, cRL, cRR };
+            CacheInitialTransforms();
+        }
+
+        public void SetInputOverrideForTest(bool active, float throttle = 0f, float brake = 0f, bool nitro = false)
+        {
+            overrideInputsActive = active;
+            overrideThrottle = Mathf.Clamp01(throttle);
+            overrideBrake = Mathf.Clamp01(brake);
+            overrideNitro = nitro;
+        }
+
+        private void Awake()
+        {
+            if (carRb == null) carRb = GetComponent<Rigidbody>();
+            if (steeringWheel == null) steeringWheel = GetComponentInChildren<VRSteeringWheel>();
+            if (gearShifter == null) gearShifter = GetComponentInChildren<VRGearShifter>();
+
+            ConfigureRigidbody();
+            CacheInitialTransforms();
+        }
+
+        private void Start()
+        {
+            gm = EndlessGameManager.Instance;
+            cockpitUI = FindAnyObjectByType<HorizonSpatialStartUI>();
+            if (gm != null) gm.OnGameStateChanged += HandleGameStateChanged;
+        }
+
+        private void OnDestroy()
+        {
+            if (gm != null) gm.OnGameStateChanged -= HandleGameStateChanged;
+        }
+
+        private void Update()
+        {
+            if (gm == null) gm = EndlessGameManager.Instance;
+            if (cockpitUI == null) cockpitUI = FindAnyObjectByType<HorizonSpatialStartUI>();
+
+            bool isPlaying = gm != null && gm.CurrentState == GameState.Playing;
+
+            if (gm != null && (gm.CurrentState == GameState.Playing || gm.CurrentState == GameState.Paused) && IsPausePressed())
+                gm.TogglePause();
+
+            bool leftUsedByShifter = gearShifter != null && gearShifter.IsLeftHandGrabbing;
+            bool rightUsedByShifter = gearShifter != null && gearShifter.IsRightHandGrabbing;
+
+            if (gearShifter != null)
+                gearShifter.UpdateShifter(isPlaying, Time.deltaTime);
+
+            float forwardSpeedMs = carRb != null ? Vector3.Dot(carRb.linearVelocity, transform.forward) : 0f;
+            if (steeringWheel != null && !overrideInputsActive)
+                steeringWheel.UpdateSteering(forwardSpeedMs, isPlaying, leftUsedByShifter, rightUsedByShifter, Time.deltaTime);
+
+            if (!isPlaying) return;
+
+            CurrentSpeedKmh = carRb != null ? Vector3.Dot(carRb.linearVelocity, transform.forward) * 3.6f : 0f;
+            float deltaKm = Mathf.Max(0f, Mathf.Abs(CurrentSpeedKmh) / 3.6f * Time.deltaTime) / 1000f;
+            float deltaScore = Mathf.Max(0f, Mathf.Abs(CurrentSpeedKmh)) * Time.deltaTime * 0.65f;
+            gm.AddRunProgress(deltaKm, Mathf.Abs(CurrentSpeedKmh), deltaScore);
+
+            ReadPedalAndNitroInputs(out float throttle, out _, out _);
+            bool inNeutralOrPark = gearShifter == null ||
+                gearShifter.CurrentSelectorMode == VRGearShifter.SelectorMode.Neutral ||
+                gearShifter.CurrentSelectorMode == VRGearShifter.SelectorMode.Park ||
+                gearShifter.CurrentGear == 0;
+            bool inReverse = gearShifter != null && gearShifter.CurrentSelectorMode == VRGearShifter.SelectorMode.Reverse;
+            bool showShiftHint = (inNeutralOrPark && throttle > 0.15f) || inReverse;
+
+            string gearText = "N";
+            if (gearShifter != null)
+            {
+                gearText = gearShifter.CurrentSelectorMode == VRGearShifter.SelectorMode.DriveAuto
+                    ? "D" + activeForwardGear
+                    : gearShifter.CurrentGearLabel;
+            }
+            cockpitUI?.UpdateTelemetry(CurrentSpeedKmh, nitroNormalized, gearText, currentRpm / redlineRpm, showShiftHint, nitroActive);
+            if (inReverse && showShiftHint && cockpitUI != null)
+            {
+                var sh = cockpitUI.transform.Find("WindshieldHUD_Canvas/ShiftHint")?.GetComponent<TMPro.TMP_Text>();
+                if (sh != null) sh.text = "REVERSE GEAR (R)  •  PRESS T / PULL STICK FOR DRIVE (D)";
+            }
+            else if (inNeutralOrPark && showShiftHint && cockpitUI != null)
+            {
+                var sh = cockpitUI.transform.Find("WindshieldHUD_Canvas/ShiftHint")?.GetComponent<TMPro.TMP_Text>();
+                if (sh != null) sh.text = "SHIFT TO D OR M1  (GRAB SHIFTER / T OR 1)";
+            }
+        }
+
+        private void FixedUpdate()
+        {
+            if (carRb == null || wheelFL == null) return;
+            if (!visualsCached) CacheInitialTransforms();
+
+            bool isPlaying = gm != null && gm.CurrentState == GameState.Playing;
+            if (!isPlaying)
+            {
+                ApplyParkHold();
+                UpdateVisualWheels(Time.fixedDeltaTime);
+                currentThrottle = 0f;
+                currentRpm = Mathf.Lerp(currentRpm, idleRpm, Time.fixedDeltaTime * 6f);
+                return;
+            }
+
+            float dt = Time.fixedDeltaTime;
+            ReadPedalAndNitroInputs(out float throttle, out float brake, out bool nitroBtn);
+            currentThrottle = throttle;
+
+            float speedMult = gm != null ? gm.TopSpeedMultiplier : 1f;
+            float accelMult = gm != null ? gm.AccelMultiplier : 1f;
+            float handleMult = gm != null ? gm.HandlingMultiplier : 1f;
+
+            // 1. Steering angle with progressive high-speed stability curve
+            float steerNorm = steeringWheel != null ? steeringWheel.SteerNormalized : 0f;
+            float signedSpeedKmh = Vector3.Dot(carRb.linearVelocity, transform.forward) * 3.6f;
+            float highSpeedDamp = Mathf.Lerp(1.0f, 0.55f, Mathf.Clamp01(Mathf.Abs(signedSpeedKmh) / 230f));
+            float steerAngle = steerNorm * maxFrontSteerAngle * highSpeedDamp * Mathf.Clamp(handleMult, 0.85f, 1.25f);
+            wheelFL.steerAngle = steerAngle;
+            wheelFR.steerAngle = steerAngle;
+
+            ApplyLateralGrip(handleMult);
+
+            // 2. Determine Transmission State (P / R / N / D Auto 1..10 / M1..M10)
+            bool use10Speed = gearShifter == null || gearShifter.LayoutMode == VRGearShifter.ShifterLayout.LexusDirectShift10Speed;
+            float[] ratios = use10Speed ? GearRatios10 : GearRatios6;
+            float[] maxKmhArr = use10Speed ? GearMaxSpeedKmh10 : GearMaxSpeedKmh6;
+            int maxFwd = use10Speed ? 10 : 6;
+
+            var selMode = gearShifter != null ? gearShifter.CurrentSelectorMode : VRGearShifter.SelectorMode.Neutral;
+            int effectiveGear = 0;
+            if (selMode == VRGearShifter.SelectorMode.Reverse) effectiveGear = -1;
+            else if (selMode == VRGearShifter.SelectorMode.Park || selMode == VRGearShifter.SelectorMode.Neutral) effectiveGear = 0;
+            else if (selMode == VRGearShifter.SelectorMode.DriveAuto)
+            {
+                activeForwardGear = Mathf.Clamp(activeForwardGear, 1, maxFwd);
+                EvaluateAutoShift(throttle, Mathf.Abs(signedSpeedKmh), maxFwd, speedMult, maxKmhArr);
+                effectiveGear = activeForwardGear;
+                gearShifter?.NotifyAutoDriveGear(effectiveGear);
+            }
+            else
+            {
+                effectiveGear = Mathf.Clamp(gearShifter != null ? gearShifter.CurrentGear : 0, -1, maxFwd);
+                if (effectiveGear > 0) activeForwardGear = effectiveGear;
+            }
+
+            if (effectiveGear != prevEffectiveGear)
+            {
+                bool isDownshift = prevEffectiveGear > 0 && effectiveGear > 0 && effectiveGear < prevEffectiveGear;
+                bool isUpshift = prevEffectiveGear > 0 && effectiveGear > 0 && effectiveGear > prevEffectiveGear;
+                if (isUpshift) shiftCutUntil = Time.time + 0.09f;
+                if (isDownshift) downshiftBlipBoost = 950f;
+                OnGearShifted?.Invoke(prevEffectiveGear, effectiveGear, isDownshift);
+                prevEffectiveGear = effectiveGear;
+            }
+
+            if (downshiftBlipBoost > 1f)
+                downshiftBlipBoost = Mathf.MoveTowards(downshiftBlipBoost, 0f, 3400f * dt);
+
+            // 3. Nitrous boost (Right Controller A/B / Shift / Space)
+            if (nitroBtn && nitroNormalized > 0.02f && effectiveGear > 0 && throttle > 0.1f)
+            {
+                nitroActive = true;
+                nitroNormalized = Mathf.Max(0f, nitroNormalized - nitroDrainPerSec * dt);
+                PulseNitroHaptic();
+            }
+            else
+            {
+                nitroActive = false;
+                float rechargeBonus = Mathf.Clamp01(Mathf.Abs(signedSpeedKmh) / 140f) * 0.08f;
+                nitroNormalized = Mathf.Min(1f, nitroNormalized + (nitroRechargePerSec + rechargeBonus) * dt);
+            }
+
+            // 4. Engine RPM & Wheel Drive Physics
+            int ratioIdx = Mathf.Clamp(effectiveGear + 1, 0, ratios.Length - 1);
+            float ratio = ratios[ratioIdx];
+            float gearTopKmh = maxKmhArr[ratioIdx] * speedMult * (nitroActive ? 1.12f : 1f);
+            float avgWheelRpm = (wheelFL.rpm + wheelFR.rpm + wheelRL.rpm + wheelRR.rpm) * 0.25f;
+
+            if (selMode == VRGearShifter.SelectorMode.Park)
+            {
+                ApplyParkHold();
+                float targetParkRpm = Mathf.Lerp(idleRpm, redlineRpm * 0.55f, throttle);
+                currentRpm = Mathf.MoveTowards(currentRpm, targetParkRpm, 4200f * dt);
+            }
+            else if (effectiveGear == 0)
+            {
+                float targetNeutralRpm = Mathf.Lerp(idleRpm, redlineRpm * 0.94f, throttle);
+                currentRpm = Mathf.MoveTowards(currentRpm, targetNeutralRpm, (throttle > 0.05f ? 5800f : 2700f) * dt);
+                SetAllWheelTorques(0f, brake * maxBrakeTorqueNm + 35f);
+            }
+            else
+            {
+                float wheelCoupledRpm = Mathf.Abs(avgWheelRpm) * Mathf.Abs(ratio) * finalDriveRatio;
+                float targetRpm = Mathf.Max(idleRpm + throttle * 1250f, wheelCoupledRpm + downshiftBlipBoost);
+                currentRpm = Mathf.Lerp(currentRpm, Mathf.Min(redlineRpm + 260f, targetRpm), dt * 11f);
+
+                bool overGearLimit = (effectiveGear > 0 && signedSpeedKmh >= gearTopKmh) || (effectiveGear == -1 && -signedSpeedKmh >= gearTopKmh);
+                bool shiftCutting = Time.time < shiftCutUntil;
+                float rpmNorm = Mathf.Clamp01(currentRpm / redlineRpm);
+                // 5.0L 2UR-GSE high-revving naturally aspirated V8 torque curve
+                float torqueCurve = 0.66f + 0.34f * Mathf.Sin(Mathf.Clamp01((rpmNorm - 0.14f) / 0.80f) * Mathf.PI);
+
+                float driveTorquePerWheel = 0f;
+                float totalBrakeTorque = brake * maxBrakeTorqueNm;
+
+                if (overGearLimit || shiftCutting)
+                {
+                    driveTorquePerWheel = 0f;
+                    if (overGearLimit) totalBrakeTorque += 180f;
+                }
+                else if (throttle > 0.02f)
+                {
+                    float engineTq = peakEngineTorqueNm * accelMult * torqueCurve * throttle * (nitroActive ? nitroTorqueMult : 1f);
+                    float axleTotalTorque = engineTq * ratio * finalDriveRatio;
+                    driveTorquePerWheel = axleTotalTorque * 0.25f;
+                }
+                else
+                {
+                    totalBrakeTorque += Mathf.Abs(ratio) * 26f;
+                }
+
+                SetAllWheelTorques(driveTorquePerWheel, totalBrakeTorque);
+
+                if (nitroActive && AnyWheelGrounded())
+                    carRb.AddForce(transform.forward * nitroForwardForceN, ForceMode.Force);
+            }
+
+            // 5. Anti-roll bars + aerodynamic downforce
+            ApplyAntiRollBar(wheelFL, wheelFR);
+            ApplyAntiRollBar(wheelRL, wheelRR);
+            if (AnyWheelGrounded())
+                carRb.AddForce(-transform.up * (downforcePerMs * carRb.linearVelocity.magnitude), ForceMode.Force);
+
+            UpdateVisualWheels(dt);
+        }
+
+        private void EvaluateAutoShift(float throttle, float absSpeedKmh, int maxFwd, float speedMult, float[] maxKmhArr)
+        {
+            if (Time.time < autoShiftCooldownUntil) return;
+
+            // Aggressive Direct-Shift 10-speed shift map matching Sport S+ behavior
+            float upRpmThresh = Mathf.Lerp(3400f, redlineRpm * 0.96f, Mathf.Clamp01(throttle));
+            float downRpmThresh = throttle > 0.72f ? 4400f : 1650f;
+            float gearTopKmh = maxKmhArr[Mathf.Clamp(activeForwardGear + 1, 2, maxKmhArr.Length - 1)] * speedMult;
+
+            if (activeForwardGear < maxFwd && throttle > 0.08f && (currentRpm >= upRpmThresh || absSpeedKmh >= gearTopKmh * 0.96f))
+            {
+                activeForwardGear++;
+                autoShiftCooldownUntil = Time.time + 0.42f;
+            }
+            else if (activeForwardGear > 1 && (currentRpm <= downRpmThresh || absSpeedKmh < maxKmhArr[activeForwardGear] * speedMult * 0.42f))
+            {
+                activeForwardGear--;
+                autoShiftCooldownUntil = Time.time + 0.42f;
+            }
+        }
+
+        private void HandleGameStateChanged(GameState newState)
+        {
+            if (newState == GameState.Playing && lastKnownState != GameState.Paused)
+            {
+                ResetVehicleForNewRun();
+                // Start every run in Drive Auto (D) so W / Right Trigger immediately accelerates forward.
+                gearShifter?.SelectDriveAuto();
+            }
+            else if (newState == GameState.Menu)
+            {
+                ResetVehicleForNewRun();
+                gearShifter?.SelectNeutral();
+            }
+            lastKnownState = newState;
+        }
+
+        public void ResetVehicleForNewRun()
+        {
+            if (carRb != null)
+            {
+                carRb.linearVelocity = Vector3.zero;
+                carRb.angularVelocity = Vector3.zero;
+                carRb.position = startPosition;
+                carRb.rotation = startRotation;
+            }
+            transform.position = startPosition;
+            transform.rotation = startRotation;
+            nitroNormalized = 1f;
+            nitroActive = false;
+            currentRpm = idleRpm;
+            currentThrottle = 0f;
+            activeForwardGear = 1;
+            prevEffectiveGear = 0;
+            downshiftBlipBoost = 0f;
+            CurrentSpeedKmh = 0f;
+            for (int i = 0; i < 4; i++) wheelSpinAngles[i] = 0f;
+            steeringWheel?.ResetWheel();
+            ApplyParkHold();
+            UpdateVisualWheels(0f);
+        }
+
+        private void ApplyParkHold()
+        {
+            SetAllWheelTorques(0f, maxBrakeTorqueNm);
+            wheelFL.steerAngle = 0f;
+            wheelFR.steerAngle = 0f;
+            if (carRb != null && carRb.linearVelocity.sqrMagnitude < 0.25f)
+            {
+                carRb.linearVelocity = Vector3.zero;
+                carRb.angularVelocity = Vector3.zero;
+            }
+        }
+
+        private void SetAllWheelTorques(float motorPerWheel, float brakePerWheel)
+        {
+            // Balanced AWD-assisted RWD bias (32.5% front / 67.5% rear) prevents straight-line M1 wheelspin drift
+            float clampedMotor = Mathf.Clamp(motorPerWheel, -1450f, 1650f);
+            wheelFL.motorTorque = clampedMotor * 0.65f;
+            wheelFR.motorTorque = clampedMotor * 0.65f;
+            wheelRL.motorTorque = clampedMotor * 1.35f;
+            wheelRR.motorTorque = clampedMotor * 1.35f;
+
+            wheelFL.brakeTorque = brakePerWheel * 1.15f;
+            wheelFR.brakeTorque = brakePerWheel * 1.15f;
+            wheelRL.brakeTorque = brakePerWheel * 0.85f;
+            wheelRR.brakeTorque = brakePerWheel * 0.85f;
+        }
+
+        private void ApplyLateralGrip(float handleMult)
+        {
+            float stiffness = 2.45f * Mathf.Clamp(handleMult, 0.85f, 1.35f);
+            WheelCollider[] cols = { wheelFL, wheelFR, wheelRL, wheelRR };
+            for (int i = 0; i < cols.Length; i++)
+            {
+                if (cols[i] == null) continue;
+                var sf = cols[i].sidewaysFriction;
+                if (Mathf.Abs(sf.stiffness - stiffness) > 0.02f)
+                {
+                    sf.stiffness = stiffness;
+                    cols[i].sidewaysFriction = sf;
+                }
+            }
+        }
+
+        private void ApplyAntiRollBar(WheelCollider left, WheelCollider right)
+        {
+            if (left == null || right == null) return;
+            float travelL = 1f;
+            float travelR = 1f;
+            bool groundedL = left.GetGroundHit(out WheelHit hitL);
+            if (groundedL) travelL = (-left.transform.InverseTransformPoint(hitL.point).y - left.radius) / left.suspensionDistance;
+            bool groundedR = right.GetGroundHit(out WheelHit hitR);
+            if (groundedR) travelR = (-right.transform.InverseTransformPoint(hitR.point).y - right.radius) / right.suspensionDistance;
+
+            float antiRollForce = (travelL - travelR) * antiRollStiffness;
+            if (groundedL) carRb.AddForceAtPosition(left.transform.up * -antiRollForce, left.transform.position);
+            if (groundedR) carRb.AddForceAtPosition(right.transform.up * antiRollForce, right.transform.position);
+        }
+
+        private void UpdateVisualWheels(float dt)
+        {
+            WheelCollider[] wcs = { wheelFL, wheelFR, wheelRL, wheelRR };
+            for (int i = 0; i < 4; i++)
+            {
+                if (wcs[i] == null) continue;
+                wcs[i].GetWorldPose(out Vector3 wPos, out _);
+                Vector3 carSpacePos = transform.InverseTransformPoint(wPos);
+                float suspDeltaY = carSpacePos.y - wheelRestCenterY[i];
+                float steerDeg = i < 2 ? wcs[i].steerAngle : 0f;
+                wheelSpinAngles[i] = (wheelSpinAngles[i] + wcs[i].rpm * 6f * dt) % 360f;
+
+                if (visualWheels != null && i < visualWheels.Length && visualWheels[i] != null)
+                {
+                    Vector3 targetCarPos = wheelRestCarPos[i] + new Vector3(0f, suspDeltaY, 0f);
+                    Quaternion targetCarRot = Quaternion.Euler(0f, steerDeg, 0f) * wheelRestCarRot[i] * Quaternion.Euler(wheelSpinAngles[i], 0f, 0f);
+                    visualWheels[i].position = transform.TransformPoint(targetCarPos);
+                    visualWheels[i].rotation = transform.rotation * targetCarRot;
+                }
+
+                if (visualCalipers != null && i < visualCalipers.Length && visualCalipers[i] != null)
+                {
+                    Vector3 targetCarPos = caliperRestCarPos[i] + new Vector3(0f, suspDeltaY, 0f);
+                    Quaternion targetCarRot = Quaternion.Euler(0f, steerDeg, 0f) * caliperRestCarRot[i];
+                    visualCalipers[i].position = transform.TransformPoint(targetCarPos);
+                    visualCalipers[i].rotation = transform.rotation * targetCarRot;
+                }
+            }
+        }
+
+        private void ReadPedalAndNitroInputs(out float throttle, out float brake, out bool nitroBtn)
+        {
+            if (overrideInputsActive)
+            {
+                throttle = overrideThrottle;
+                brake = overrideBrake;
+                nitroBtn = overrideNitro;
+                return;
+            }
+
+            throttle = OVRInput.Get(OVRInput.Axis1D.SecondaryIndexTrigger);
+            brake = OVRInput.Get(OVRInput.Axis1D.PrimaryIndexTrigger);
+            nitroBtn = OVRInput.Get(OVRInput.Button.One) || OVRInput.Get(OVRInput.Button.Two);
+
+            var rightDev = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(UnityEngine.XR.XRNode.RightHand);
+            if (rightDev.isValid)
+            {
+                if (rightDev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.trigger, out float xrThrottle))
+                    throttle = Mathf.Max(throttle, xrThrottle);
+                if (rightDev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primaryButton, out bool xrNitroA) && xrNitroA)
+                    nitroBtn = true;
+                if (rightDev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.secondaryButton, out bool xrNitroB) && xrNitroB)
+                    nitroBtn = true;
+            }
+            var leftDev = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(UnityEngine.XR.XRNode.LeftHand);
+            if (leftDev.isValid && leftDev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.trigger, out float xrBrake))
+                brake = Mathf.Max(brake, xrBrake);
+
+#if ENABLE_INPUT_SYSTEM
+            var kb = UnityEngine.InputSystem.Keyboard.current;
+            if (kb != null)
+            {
+                if (kb.wKey.isPressed || kb.upArrowKey.isPressed) throttle = Mathf.Max(throttle, 1f);
+                if (kb.sKey.isPressed || kb.downArrowKey.isPressed) brake = Mathf.Max(brake, 1f);
+                if (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed || kb.spaceKey.isPressed) nitroBtn = true;
+            }
+#endif
+        }
+
+        private static bool IsPausePressed()
+        {
+            if (OVRInput.GetDown(OVRInput.Button.Start)) return true;
+#if ENABLE_INPUT_SYSTEM
+            var kb = UnityEngine.InputSystem.Keyboard.current;
+            if (kb != null && kb.escapeKey.wasPressedThisFrame) return true;
+#endif
+            return false;
+        }
+
+        private bool AnyWheelGrounded() =>
+            (wheelFL != null && wheelFL.isGrounded) ||
+            (wheelFR != null && wheelFR.isGrounded) ||
+            (wheelRL != null && wheelRL.isGrounded) ||
+            (wheelRR != null && wheelRR.isGrounded);
+
+        private void ConfigureRigidbody()
+        {
+            if (carRb == null) return;
+            carRb.mass = 1935f; // Lexus LC 500 curb weight ~1935 kg
+            carRb.linearDamping = 0.03f;
+            carRb.angularDamping = 1.6f;
+            carRb.centerOfMass = new Vector3(0f, 0.34f, 0.10f);
+            carRb.interpolation = RigidbodyInterpolation.Interpolate;
+            carRb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+        }
+
+        private void CacheInitialTransforms()
+        {
+            startPosition = transform.position;
+            startRotation = transform.rotation;
+
+            WheelCollider[] wcs = { wheelFL, wheelFR, wheelRL, wheelRR };
+            for (int i = 0; i < 4; i++)
+            {
+                wheelRestCenterY[i] = wcs[i] != null ? wcs[i].transform.localPosition.y - wcs[i].suspensionDistance * 0.5f : 0.4386f;
+                if (visualWheels != null && i < visualWheels.Length && visualWheels[i] != null)
+                {
+                    wheelRestCarPos[i] = transform.InverseTransformPoint(visualWheels[i].position);
+                    wheelRestCarRot[i] = Quaternion.Inverse(transform.rotation) * visualWheels[i].rotation;
+                }
+                if (visualCalipers != null && i < visualCalipers.Length && visualCalipers[i] != null)
+                {
+                    caliperRestCarPos[i] = transform.InverseTransformPoint(visualCalipers[i].position);
+                    caliperRestCarRot[i] = Quaternion.Inverse(transform.rotation) * visualCalipers[i].rotation;
+                }
+            }
+            visualsCached = true;
+        }
+
+        private static void PulseNitroHaptic()
+        {
+            if (OVRInput.IsControllerConnected(OVRInput.Controller.RTouch))
+                OVRInput.SetControllerVibration(0.8f, 0.25f, OVRInput.Controller.RTouch);
+        }
+    }
+}
