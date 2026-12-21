@@ -111,14 +111,14 @@ Shader "UI/LC500ClusterHDR"
                 half chroma = peak - minC;
                 half luma = dot(tex.rgb, half3(0.299h, 0.587h, 0.114h));
 
-                // Keep deep OLED pitch black clean while preserving rich saturated hues under ACES Tonemapping
-                half blackMask = smoothstep(_BlackCut, _BlackCut + 0.06h, peak);
-                half3 cleanRgb = tex.rgb * lerp(0.32h, 1.0h, blackMask);
-                half3 richRgb = pow(max(cleanRgb, half3(0.0001h, 0.0001h, 0.0001h)), lerp(1.0h, _ChromaGamma, smoothstep(0.15h, 0.70h, chroma)));
+                // Smooth digital OLED screen preservation without crushing dark glass or over-blooming patches
+                half blackMask = smoothstep(_BlackCut, _BlackCut + 0.08h, peak);
+                half3 cleanRgb = tex.rgb * lerp(0.88h, 1.0h, blackMask);
+                half3 richRgb = pow(max(cleanRgb, half3(0.0001h, 0.0001h, 0.0001h)), lerp(1.0h, _ChromaGamma, smoothstep(0.18h, 0.72h, chroma)));
 
-                // Selectively drive self-illuminated OLED segments into HDR bloom range
-                half lumaGlow = smoothstep(_LumaThreshold, 0.85h, luma);
-                half chromaGlow = smoothstep(_ChromaThreshold, 0.72h, chroma);
+                // Gentle, uniform self-luminous boost without patchy Bloom blowout
+                half lumaGlow = smoothstep(_LumaThreshold, 0.90h, luma);
+                half chromaGlow = smoothstep(_ChromaThreshold, 0.78h, chroma);
                 half glowWeight = saturate(max(lumaGlow, chromaGlow));
 
                 half3 hdrRgb = richRgb * lerp(1.0h, _BacklightBoost, glowWeight);

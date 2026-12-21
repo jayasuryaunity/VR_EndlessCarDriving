@@ -26,10 +26,11 @@ Material:
     m_Ints: []
     m_Floats:
     - _ActiveMode: 2
-    - _HighlightBoost: 1.2
+    - _GlowIntensity: 1.28
+    - _HighlightBoost: 1.25
     - _Pulse: 0
     m_Colors:
-    - _ActiveColor: {r: 0.27999997, g: 0.96, b: 0.72, a: 1}
-    - _BaseHoloColor: {r: 0.21999997, g: 0.85, b: 1, a: 0.85}
+    - _ActiveColor: {r: 0.35, g: 0.96, b: 1, a: 1}
+    - _BaseHoloColor: {r: 0.28, g: 0.86, b: 1, a: 0.92}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

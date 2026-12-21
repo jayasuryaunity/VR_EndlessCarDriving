@@ -139,6 +139,25 @@ namespace EndlessCarDriving.UI
 
             foreach (var rend in playerCarModelRoot.GetComponentsInChildren<Renderer>(true))
             {
+                var shared = rend.sharedMaterials;
+                bool hasPaintMatch = false;
+                for (int i = 0; i < shared.Length; i++)
+                {
+                    if (shared[i] == null) continue;
+                    string matName = shared[i].name;
+                    for (int f = 0; f < filters.Length; f++)
+                    {
+                        string tok = filters[f].Trim();
+                        if (!string.IsNullOrEmpty(tok) && matName.Contains(tok))
+                        {
+                            hasPaintMatch = true;
+                            break;
+                        }
+                    }
+                    if (hasPaintMatch) break;
+                }
+                if (!hasPaintMatch) continue;
+
                 var mats = rend.materials;
                 bool touched = false;
                 for (int i = 0; i < mats.Length; i++)

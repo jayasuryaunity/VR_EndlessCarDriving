@@ -14,7 +14,7 @@ Shader "EndlessCarDriving/URP_VRCleanCursor"
         Tags
         {
             "RenderPipeline" = "UniversalPipeline"
-            "Queue" = "Transparent+10"
+            "Queue" = "Transparent+15"
             "RenderType" = "Transparent"
             "IgnoreProjector" = "True"
         }

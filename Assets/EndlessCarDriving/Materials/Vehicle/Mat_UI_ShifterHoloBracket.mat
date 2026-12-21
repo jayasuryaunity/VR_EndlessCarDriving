@@ -29,7 +29,9 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _Aspect: 1.46
+    - _Aspect: 1.643
+    - _FlowSpeed: 0.68
+    - _GlowIntensity: 1.32
     - _Pulse: 0
     m_Colors:
     - _AccentColor: {r: 1, g: 0.68, b: 0.21999997, a: 1}

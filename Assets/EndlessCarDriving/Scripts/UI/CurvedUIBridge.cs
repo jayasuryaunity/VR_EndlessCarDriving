@@ -210,13 +210,16 @@ namespace EndlessCarDriving.UI
             if (laserLine == null)
             {
                 var lineGo = new GameObject(name + "_VRLaser");
+                lineGo.layer = gameObject.layer;
                 lineGo.transform.SetParent(transform, false);
                 laserLine = lineGo.AddComponent<LineRenderer>();
                 laserLine.positionCount = 2;
                 laserLine.startWidth = 0.003f;
                 laserLine.endWidth = 0.0015f;
                 laserLine.useWorldSpace = true;
-                laserLine.material = new Material(Shader.Find("Sprites/Default"));
+                var laserMat = new Material(Shader.Find("Sprites/Default"));
+                laserMat.renderQueue = 3012;
+                laserLine.material = laserMat;
                 laserLine.startColor = new Color(0.45f, 0.92f, 1f, 0.75f);
                 laserLine.endColor = new Color(0.75f, 0.98f, 1f, 0.95f);
             }

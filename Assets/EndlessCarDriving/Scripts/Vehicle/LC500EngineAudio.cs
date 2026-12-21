@@ -24,6 +24,8 @@ namespace EndlessCarDriving.Vehicle
         [SerializeField] private AudioClip upshiftBarkClip;
         [SerializeField] private AudioClip cracklePopClip;
         [SerializeField] private AudioClip nitroLoopClip;
+        [SerializeField] private AudioClip nitroStartClip;
+        [SerializeField] private AudioClip nitroReleaseClip;
         [SerializeField] private AudioClip shifterClickClip;
 
         [Header("Pre-Built Audio Voices")]
@@ -39,6 +41,7 @@ namespace EndlessCarDriving.Vehicle
         [SerializeField] [Range(0f, 1.5f)] private float masterVolume = 0.85f;
 
         private float prevThrottle;
+        private bool prevNitroActive;
         private float nextCrackleAllowedTime;
         private int crackleBurstLeft;
         private float nextBurstSubPopTime;
@@ -214,6 +217,7 @@ namespace EndlessCarDriving.Vehicle
             if (voiceFilters != null)
             {
                 float targetCut = Mathf.Lerp(2600f, 18500f, Mathf.Max(throttle, (rpm - 1200f) / 6000f * 0.75f));
+                if (nitroActive) targetCut = Mathf.Max(targetCut, 16500f);
                 for (int i = 0; i < voiceFilters.Length; i++)
                 {
                     if (voiceFilters[i] != null)
@@ -221,10 +225,36 @@ namespace EndlessCarDriving.Vehicle
                 }
             }
 
+            // Crisp N2O solenoid ignition whoosh/pop on boost start + sustained pressurized jet layer
+            if (isPlaying && nitroActive && !prevNitroActive)
+            {
+                if (sfxSrc != null && nitroStartClip != null)
+                {
+                    sfxSrc.pitch = Random.Range(0.98f, 1.04f);
+                    sfxSrc.PlayOneShot(nitroStartClip, 1.0f * masterVolume);
+                }
+                if (nitroSrc != null && nitroSrc.clip != null)
+                {
+                    nitroSrc.time = 0f;
+                    if (!nitroSrc.isPlaying) nitroSrc.Play();
+                    nitroSrc.volume = 0.54f * masterVolume;
+                }
+            }
+            else if (isPlaying && !nitroActive && prevNitroActive)
+            {
+                if (sfxSrc != null && nitroReleaseClip != null)
+                {
+                    sfxSrc.pitch = Random.Range(0.96f, 1.05f);
+                    sfxSrc.PlayOneShot(nitroReleaseClip, 0.85f * masterVolume);
+                }
+            }
+            prevNitroActive = isPlaying && nitroActive;
+
             if (nitroSrc != null)
             {
-                nitroSrc.volume = Mathf.Lerp(nitroSrc.volume, nitroActive ? 0.58f * masterVolume : 0f, Time.deltaTime * 10f);
-                nitroSrc.pitch = Mathf.Lerp(0.95f, 1.32f, Mathf.Clamp01(rpm / 7300f));
+                float targetNitroVol = nitroActive ? 0.90f * masterVolume : 0f;
+                nitroSrc.volume = Mathf.Lerp(nitroSrc.volume, targetNitroVol, Time.deltaTime * (nitroActive ? 14f : 9f));
+                nitroSrc.pitch = Mathf.Lerp(0.96f, 1.48f, Mathf.Clamp01(rpm / 7300f)) + (nitroActive ? 0.08f : 0f);
             }
 
             if (isPlaying && prevThrottle > 0.42f && throttle < 0.14f && rpm > 3300f && Time.time >= nextCrackleAllowedTime)

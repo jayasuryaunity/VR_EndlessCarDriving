@@ -17,6 +17,7 @@ namespace EndlessCarDriving.UI
         [SerializeField] private GameObject panoramicMenuRoot;
         [SerializeField] private GameObject windshieldHudRoot;
         [SerializeField] private GameObject gameOverRoot;
+        [SerializeField] private HorizonSpatialRetryUI panoramicRetryUI;
 
         [Header("Center Start & Mode Cards")]
         [SerializeField] private Button startRunButton;
@@ -62,11 +63,17 @@ namespace EndlessCarDriving.UI
         [SerializeField] private TMP_Text gearValueText;
         [SerializeField] private TMP_Text shiftHintText;
         [SerializeField] private Image rpmFillBar;
+        [SerializeField] private Image gearBracketImage;
+        [SerializeField] private Image canopyBrowImage;
         [SerializeField] private TMP_Text nearMissText;
         [SerializeField] private GameObject nearMissBadge;
         [SerializeField] private TMP_Text scoreText;
         [SerializeField] private TMP_Text distanceText;
         [SerializeField] private Image nitroFillBar;
+        [SerializeField] private Image nitroCylinderIcon;
+        [SerializeField] private Image nitroLiquidBar;
+        [SerializeField] private TMP_Text nitroPercentText;
+        [SerializeField] private EndlessCarDriving.Vehicle.NitroBarParticleFX hudNitroParticles;
 
         [Header("Game Over / Pause Elements")]
         [SerializeField] private TMP_Text gameOverTitleCyan;
@@ -74,13 +81,29 @@ namespace EndlessCarDriving.UI
         [SerializeField] private Button resumeOrMenuButton;
         [SerializeField] private Button retryButton;
 
+        private static readonly int HudNitroNormId = Shader.PropertyToID("_NitroNorm");
+        private static readonly int HudBoostActiveId = Shader.PropertyToID("_BoostActive");
+        private static readonly int HudFlowDirId = Shader.PropertyToID("_FlowDir");
+        private static readonly int HudRpmNormId = Shader.PropertyToID("_RpmNorm");
+
         private EndlessGameManager gm;
         private bool hasStarted;
+        private Material hudNitroRuntimeMat;
+        private Material hudPillarRpmRuntimeMat;
+        private Material hudCanopyBrowRuntimeMat;
+        private Material hudGearBracketRuntimeMat;
+        private float hudPrevNitro = 1f;
+        private float hudDisplayedNitro = 1f;
+        private float hudBoostBlend;
+        private float hudFlowBlend;
 
         private void Start()
         {
             if (EventSystem.current != null)
                 EventSystem.current.sendNavigationEvents = false;
+
+            if (panoramicRetryUI == null)
+                panoramicRetryUI = GetComponentInChildren<HorizonSpatialRetryUI>(true);
 
             gm = EndlessGameManager.Instance;
             if (gm != null)
@@ -131,11 +154,37 @@ namespace EndlessCarDriving.UI
                 RefreshLeftWingProgression();
                 HandleGameStateChanged(gm.CurrentState);
             }
+
+            if (Application.isPlaying && nitroLiquidBar != null && nitroLiquidBar.material != null)
+            {
+                hudNitroRuntimeMat = new Material(nitroLiquidBar.material);
+                nitroLiquidBar.material = hudNitroRuntimeMat;
+            }
+            if (Application.isPlaying && rpmFillBar != null && rpmFillBar.material != null)
+            {
+                hudPillarRpmRuntimeMat = new Material(rpmFillBar.material);
+                rpmFillBar.material = hudPillarRpmRuntimeMat;
+            }
+            if (Application.isPlaying && canopyBrowImage != null && canopyBrowImage.material != null)
+            {
+                hudCanopyBrowRuntimeMat = new Material(canopyBrowImage.material);
+                canopyBrowImage.material = hudCanopyBrowRuntimeMat;
+            }
+            if (Application.isPlaying && gearBracketImage != null && gearBracketImage.material != null)
+            {
+                hudGearBracketRuntimeMat = new Material(gearBracketImage.material);
+                gearBracketImage.material = hudGearBracketRuntimeMat;
+            }
             hasStarted = true;
         }
 
         private void OnDestroy()
         {
+            if (hudNitroRuntimeMat != null) Destroy(hudNitroRuntimeMat);
+            if (hudPillarRpmRuntimeMat != null) Destroy(hudPillarRpmRuntimeMat);
+            if (hudCanopyBrowRuntimeMat != null) Destroy(hudCanopyBrowRuntimeMat);
+            if (hudGearBracketRuntimeMat != null) Destroy(hudGearBracketRuntimeMat);
+
             if (gm != null)
             {
                 gm.OnGameStateChanged -= HandleGameStateChanged;
@@ -157,16 +206,28 @@ namespace EndlessCarDriving.UI
             if (distanceText != null)
             {
                 distanceText.text = gm.GameMode == DriveGameMode.TimeAttack
-                    ? $"{gm.DistanceKm:0.0} KM  •  {Mathf.CeilToInt(gm.ModeTimeRemaining)}S"
-                    : $"{gm.DistanceKm:0.0} KM";
+                    ? $"•  {gm.DistanceKm:0.0} KM  •  {Mathf.CeilToInt(gm.ModeTimeRemaining)}S"
+                    : $"•  {gm.DistanceKm:0.0} KM";
+
+                if (scoreText != null && distanceText.rectTransform.parent == scoreText.rectTransform.parent)
+                {
+                    float scoreLeftEdge = scoreText.rectTransform.anchoredPosition.x - scoreText.rectTransform.sizeDelta.x * 0.5f;
+                    float distHalfW = distanceText.rectTransform.sizeDelta.x * 0.5f;
+                    float scoreW = Mathf.Clamp(scoreText.preferredWidth, 28f, scoreText.rectTransform.sizeDelta.x - 10f);
+                    var dp = distanceText.rectTransform.anchoredPosition;
+                    dp.x = scoreLeftEdge + scoreW + 16f + distHalfW;
+                    distanceText.rectTransform.anchoredPosition = dp;
+                }
             }
 
             if (nearMissText != null && nearMissBadge != null)
             {
+                if (!nearMissBadge.activeSelf) nearMissBadge.SetActive(true);
                 bool hasCombo = gm.NearMissCombo > 0;
-                nearMissBadge.SetActive(hasCombo);
-                if (hasCombo)
-                    nearMissText.text = $"x{gm.NearMissCombo}";
+                nearMissText.text = hasCombo ? $"x{gm.NearMissCombo}" : "x0";
+                nearMissText.color = hasCombo
+                    ? new Color(1.0f, 0.85f, 0.28f, 1.0f)
+                    : new Color(0.55f, 0.90f, 0.98f, 0.55f);
             }
         }
 
@@ -178,34 +239,97 @@ namespace EndlessCarDriving.UI
             if (speedText != null)
                 speedText.text = Mathf.RoundToInt(Mathf.Abs(speedKmh)).ToString();
 
+            Color gearCol = gearLabel == "R"
+                ? new Color(1f, 0.36f, 0.28f, 1f)
+                : (gearLabel == "N" || gearLabel == "P"
+                    ? new Color(0.45f, 0.92f, 1f, 1f)
+                    : (gearLabel.StartsWith("D")
+                        ? new Color(0.20f, 0.96f, 0.56f, 1f)
+                        : new Color(1f, 0.78f, 0.24f, 1f)));
+
             if (gearValueText != null)
             {
                 gearValueText.text = gearLabel;
-                gearValueText.color = gearLabel == "R"
-                    ? new Color(1f, 0.36f, 0.28f, 1f)
-                    : (gearLabel == "N" || gearLabel == "P"
-                        ? new Color(0.55f, 0.92f, 1f, 1f)
-                        : (gearLabel.StartsWith("D")
-                            ? new Color(0.32f, 0.96f, 0.68f, 1f)
-                            : new Color(1f, 0.78f, 0.24f, 1f)));
+                gearValueText.color = gearCol;
             }
+            // Concept 1 double chamfer brackets stay luminous icy sky-cyan (matching zoomed ref) with subtle gear hint
+            Color bracketCol = Color.Lerp(new Color(0.34f, 0.90f, 1f, 1f), gearCol, 0.14f);
+            if (hudGearBracketRuntimeMat != null)
+                hudGearBracketRuntimeMat.color = bracketCol;
+            else if (gearBracketImage != null)
+                gearBracketImage.color = bracketCol;
 
             if (rpmFillBar != null)
             {
                 float rNorm = Mathf.Clamp01(rpmNormalized);
-                rpmFillBar.fillAmount = rNorm;
-                rpmFillBar.color = rNorm > 0.86f
-                    ? new Color(1f, 0.30f, 0.22f, 1f)
-                    : new Color(0.45f, 0.90f, 1f, 1f);
+                if (hudPillarRpmRuntimeMat != null)
+                {
+                    hudPillarRpmRuntimeMat.SetFloat(HudRpmNormId, rNorm);
+                    hudPillarRpmRuntimeMat.SetFloat(HudBoostActiveId, nitroActive ? 1f : 0f);
+                }
+                else
+                {
+                    rpmFillBar.fillAmount = rNorm;
+                    rpmFillBar.color = rNorm > 0.86f
+                        ? new Color(1f, 0.30f, 0.22f, 1f)
+                        : new Color(0.45f, 0.90f, 1f, 1f);
+                }
             }
+
+            if (hudCanopyBrowRuntimeMat != null)
+                hudCanopyBrowRuntimeMat.SetFloat(HudBoostActiveId, nitroActive ? 1f : 0f);
 
             if (shiftHintText != null)
                 shiftHintText.gameObject.SetActive(showShiftHint);
 
-            if (nitroFillBar != null)
+            if (nitroFillBar != null && nitroFillBar != nitroLiquidBar)
             {
                 nitroFillBar.fillAmount = Mathf.Clamp01(nitroNormalized);
                 nitroFillBar.color = nitroActive ? new Color(0.32f, 0.96f, 1f, 1f) : Color.white;
+            }
+
+            UpdateHudNitroVisuals(nitroNormalized, nitroActive);
+        }
+
+        private void UpdateHudNitroVisuals(float nitroNormalized, bool nitroActive)
+        {
+            float target = Mathf.Clamp01(nitroNormalized);
+            float dt = Mathf.Max(Time.deltaTime, 0.0001f);
+            float rawDir = Mathf.Clamp((target - hudPrevNitro) / dt * 6f, -1f, 1f);
+            if (nitroActive) rawDir = -1f;
+            hudPrevNitro = target;
+
+            hudDisplayedNitro = Mathf.Lerp(hudDisplayedNitro, target, dt * 14f);
+            hudBoostBlend = Mathf.Lerp(hudBoostBlend, nitroActive ? 1f : 0f, dt * 10f);
+            hudFlowBlend = Mathf.Lerp(hudFlowBlend, rawDir, dt * 8f);
+
+            if (hudNitroParticles == null && windshieldHudRoot != null)
+                hudNitroParticles = windshieldHudRoot.GetComponent<EndlessCarDriving.Vehicle.NitroBarParticleFX>();
+            if (hudNitroParticles != null)
+                hudNitroParticles.SetNitroState(target, nitroActive, dt);
+
+            if (hudNitroRuntimeMat != null)
+            {
+                hudNitroRuntimeMat.SetFloat(HudNitroNormId, hudDisplayedNitro);
+                hudNitroRuntimeMat.SetFloat(HudBoostActiveId, hudBoostBlend);
+                hudNitroRuntimeMat.SetFloat(HudFlowDirId, hudFlowBlend);
+            }
+
+            if (nitroPercentText != null)
+            {
+                nitroPercentText.text = $"{Mathf.RoundToInt(hudDisplayedNitro * 100f)}%";
+                nitroPercentText.color = nitroActive
+                    ? new Color(0.55f, 0.97f, 1f, 1f)
+                    : (hudFlowBlend > 0.15f ? new Color(0.38f, 0.96f, 0.88f, 1f) : new Color(0.92f, 0.97f, 1f, 1f));
+            }
+
+            if (nitroCylinderIcon != null)
+            {
+                float pulse = nitroActive ? (1.0f + 0.07f * Mathf.Sin(Time.time * 18f)) : (1.0f + 0.025f * Mathf.Max(0f, hudFlowBlend) * Mathf.Sin(Time.time * 7f));
+                nitroCylinderIcon.rectTransform.localScale = new Vector3(pulse, pulse, 1f);
+                nitroCylinderIcon.color = nitroActive
+                    ? new Color(0.85f, 1f, 1f, 1f)
+                    : (hudFlowBlend > 0.15f ? new Color(0.78f, 1f, 0.96f, 1f) : new Color(0.94f, 0.98f, 1f, 1f));
             }
         }
 
@@ -372,8 +496,17 @@ namespace EndlessCarDriving.UI
             if (windshieldHudRoot != null)
                 windshieldHudRoot.SetActive(state == GameState.Playing || state == GameState.Paused);
 
+            bool usePanoramicRetry = panoramicRetryUI != null;
             if (gameOverRoot != null)
-                gameOverRoot.SetActive(state == GameState.GameOver || state == GameState.Paused);
+                gameOverRoot.SetActive(state == GameState.Paused || (!usePanoramicRetry && state == GameState.GameOver));
+
+            if (panoramicRetryUI != null)
+            {
+                if (state == GameState.GameOver)
+                    panoramicRetryUI.OnShowRetryMenu();
+                else if (panoramicRetryUI.gameObject.activeSelf)
+                    panoramicRetryUI.gameObject.SetActive(false);
+            }
 
             if (state == GameState.Menu)
             {

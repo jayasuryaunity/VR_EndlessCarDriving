@@ -28,6 +28,15 @@ namespace EndlessCarDriving.Vehicle
         [SerializeField] private TMP_Text clockText;
         [SerializeField] private TMP_Text outsideTempText;
 
+        [Header("Integrated N2O Boost Arc & Digital Telemetry")]
+        [SerializeField] private Image nitroArcOverlay;
+        [SerializeField] private Image nitroCapacitorBar;
+        [SerializeField] private TMP_Text nitroPercentText;
+        [SerializeField] private TMP_Text nitroBurnTimeText;
+        [SerializeField] private TMP_Text nitroMultText;
+        [SerializeField] private TMP_Text nitroPressureText;
+        [SerializeField] private TMP_Text coreTempText;
+
         [Header("R-P-N-D-M Console Gate Indicator Slots [0=R,1=P,2=N,3=D,4=M]")]
         [SerializeField] private TMP_Text[] gateSlotTexts = new TMP_Text[5];
         [SerializeField] private Image[] gateSlotBoxes = new Image[5];
@@ -37,9 +46,23 @@ namespace EndlessCarDriving.Vehicle
         [SerializeField] private float baseOdoKm = 1568f;
         [SerializeField] private float maxClusterRpm = 9000f;
 
+        private static readonly int ShaderNitroNormId = Shader.PropertyToID("_NitroNorm");
+        private static readonly int ShaderBoostActiveId = Shader.PropertyToID("_BoostActive");
+        private static readonly int ShaderFlowDirId = Shader.PropertyToID("_FlowDir");
+
         private float displayedRpm = 720f;
+        private float displayedNitro = 0.88f;
+        private float prevNitroTarget = 0.88f;
+        private float smoothedFlowDir;
+        private float boostGlowBlend;
+        private float coreTempCelsius = 86f;
         private float activeDriveSeconds;
         private EndlessGameManager gm;
+        private Material nitroArcRuntimeMat;
+        private Material nitroBarRuntimeMat;
+        private GameObject impactAlertRoot;
+        private TMP_Text impactAlertText;
+        [SerializeField] private Sprite warningTriangleSprite;
 
         public void Configure(
             VRCarController car,
@@ -79,7 +102,28 @@ namespace EndlessCarDriving.Vehicle
             if (carController == null) carController = GetComponentInParent<VRCarController>();
             if (gearShifter == null && carController != null) gearShifter = carController.GetComponentInChildren<VRGearShifter>();
             gm = EndlessGameManager.Instance;
+
+            if (Application.isPlaying)
+            {
+                if (nitroArcOverlay != null && nitroArcOverlay.material != null)
+                {
+                    nitroArcRuntimeMat = new Material(nitroArcOverlay.material);
+                    nitroArcOverlay.material = nitroArcRuntimeMat;
+                }
+                if (nitroCapacitorBar != null && nitroCapacitorBar.material != null)
+                {
+                    nitroBarRuntimeMat = new Material(nitroCapacitorBar.material);
+                    nitroCapacitorBar.material = nitroBarRuntimeMat;
+                }
+            }
+
             RefreshClusterVisuals(immediate: true);
+        }
+
+        private void OnDestroy()
+        {
+            if (nitroArcRuntimeMat != null) Destroy(nitroArcRuntimeMat);
+            if (nitroBarRuntimeMat != null) Destroy(nitroBarRuntimeMat);
         }
 
         private void Update()
@@ -107,17 +151,26 @@ namespace EndlessCarDriving.Vehicle
                 needleTransform.localEulerAngles = new Vector3(0f, 0f, angleZ);
             }
 
+            bool isCrashed = gm != null && gm.CurrentState == GameState.GameOver;
             if (bezelGlowOverlay != null)
             {
-                bool redZone = displayedRpm >= 6600f;
+                bool redZone = isCrashed || displayedRpm >= 6600f;
                 float rpmNorm = Mathf.Clamp01(displayedRpm / 8200f);
-                float alpha = redZone
-                    ? Mathf.Lerp(0.32f, 0.72f, Mathf.Clamp01((displayedRpm - 6600f) / 1400f))
-                    : Mathf.Lerp(0.16f, 0.28f, rpmNorm);
-                bezelGlowOverlay.color = redZone
-                    ? new Color(1.0f, 0.38f, 0.08f, alpha)
-                    : new Color(0.58f + rpmNorm * 0.42f, 0.78f - rpmNorm * 0.20f, 0.98f - rpmNorm * 0.55f, alpha);
+                float alpha = isCrashed
+                    ? (0.20f + 0.08f * Mathf.Sin(Time.unscaledTime * 6f))
+                    : (redZone
+                        ? Mathf.Lerp(0.10f, 0.24f, Mathf.Clamp01((displayedRpm - 6600f) / 1400f))
+                        : Mathf.Lerp(0.04f, 0.08f, rpmNorm));
+                bezelGlowOverlay.color = isCrashed
+                    ? new Color(1.0f, 0.14f, 0.12f, alpha)
+                    : (redZone
+                        ? new Color(1.0f, 0.42f, 0.12f, alpha)
+                        : new Color(0.32f, 0.78f, 1.0f, alpha));
             }
+
+            UpdateImpactAlertOverlay();
+
+            UpdateNitroTelemetry(immediate);
 
             float spdKmh = carController != null ? Mathf.Abs(carController.CurrentSpeedKmh) : 0f;
             if (speedText != null)
@@ -128,6 +181,8 @@ namespace EndlessCarDriving.Vehicle
 
             if (modePrefixText != null && gearDigitText != null)
             {
+                modePrefixText.enabled = !isCrashed;
+                gearDigitText.enabled = !isCrashed;
                 switch (mode)
                 {
                     case VRGearShifter.SelectorMode.Park:
@@ -197,7 +252,7 @@ namespace EndlessCarDriving.Vehicle
             }
 
             if (odoValueText != null)
-                odoValueText.text = $"{Mathf.RoundToInt(baseOdoKm + runKm)}";
+                odoValueText.text = $"{Mathf.RoundToInt(baseOdoKm + runKm)} km";
 
             if (clockText != null)
             {
@@ -209,6 +264,136 @@ namespace EndlessCarDriving.Vehicle
             {
                 outsideTempText.text = gm.TimeOfDay == TimeOfDayMode.Night ? "16°C"
                     : (gm.TimeOfDay == TimeOfDayMode.Sunset ? "19°C" : "24°C");
+            }
+        }
+
+        private void UpdateNitroTelemetry(bool immediate)
+        {
+            float targetNitro = carController != null ? Mathf.Clamp01(carController.NitroNormalized) : 0.88f;
+            bool isBoosting = carController != null && carController.IsNitroActive;
+            float dt = Mathf.Max(Time.deltaTime, 0.0001f);
+
+            float rawDir = immediate ? 0f : Mathf.Clamp((targetNitro - prevNitroTarget) / dt * 6f, -1f, 1f);
+            if (isBoosting) rawDir = -1f;
+            prevNitroTarget = targetNitro;
+
+            displayedNitro = immediate ? targetNitro : Mathf.Lerp(displayedNitro, targetNitro, dt * 14f);
+            boostGlowBlend = immediate ? (isBoosting ? 1f : 0f) : Mathf.Lerp(boostGlowBlend, isBoosting ? 1f : 0f, dt * 10f);
+            smoothedFlowDir = immediate ? rawDir : Mathf.Lerp(smoothedFlowDir, rawDir, dt * 8f);
+
+            var particleFx = GetComponent<NitroBarParticleFX>();
+            if (particleFx != null)
+                particleFx.SetNitroState(targetNitro, isBoosting, dt, immediate);
+
+            if (nitroArcRuntimeMat != null)
+            {
+                nitroArcRuntimeMat.SetFloat(ShaderNitroNormId, displayedNitro);
+                nitroArcRuntimeMat.SetFloat(ShaderBoostActiveId, boostGlowBlend);
+                nitroArcRuntimeMat.SetFloat(ShaderFlowDirId, smoothedFlowDir);
+            }
+            if (nitroBarRuntimeMat != null)
+            {
+                nitroBarRuntimeMat.SetFloat(ShaderNitroNormId, displayedNitro);
+                nitroBarRuntimeMat.SetFloat(ShaderBoostActiveId, boostGlowBlend);
+                nitroBarRuntimeMat.SetFloat(ShaderFlowDirId, smoothedFlowDir);
+            }
+
+            if (nitroPercentText != null)
+            {
+                nitroPercentText.richText = true;
+                nitroPercentText.text = $"N<size=68%>2</size>O BOOST: {Mathf.RoundToInt(displayedNitro * 100f)}%";
+                nitroPercentText.color = isBoosting
+                    ? new Color(0.55f, 0.96f, 1.0f, 1f)
+                    : new Color(0.86f, 0.94f, 1.0f, 1f);
+            }
+
+            if (nitroBurnTimeText != null)
+            {
+                float drainRate = carController != null && carController.NitroDrainPerSec > 0.001f
+                    ? carController.NitroDrainPerSec
+                    : 0.28f;
+                float burnSec = displayedNitro / drainRate;
+                nitroBurnTimeText.text = $"{burnSec:00.0}s";
+            }
+
+            if (nitroMultText != null)
+            {
+                float mult = carController != null ? carController.NitroTorqueMult : 1.5f;
+                nitroMultText.text = $"x{mult:0.0}";
+                nitroMultText.color = isBoosting
+                    ? new Color(0.32f, 0.90f, 1.0f, 1f)
+                    : new Color(0.94f, 0.97f, 1.0f, 1f);
+            }
+
+            if (nitroPressureText != null)
+            {
+                int psi = Mathf.RoundToInt(Mathf.Lerp(420f, 1850f, displayedNitro));
+                nitroPressureText.text = $"{psi:N0} PSI";
+            }
+
+            if (coreTempText != null)
+            {
+                float rpmFactor = Mathf.Clamp01((displayedRpm - 720f) / 7200f);
+                float targetTemp = 84f + rpmFactor * 18f + (isBoosting ? 12f : 0f);
+                coreTempCelsius = immediate ? targetTemp : Mathf.Lerp(coreTempCelsius, targetTemp, dt * 0.7f);
+                coreTempText.text = $"{Mathf.RoundToInt(coreTempCelsius)}°C";
+            }
+        }
+
+        private void UpdateImpactAlertOverlay()
+        {
+            bool isCrashed = gm != null && gm.CurrentState == GameState.GameOver;
+            if (isCrashed && impactAlertRoot == null && gearDigitText != null && gearDigitText.transform.parent != null)
+                BuildImpactAlertOverlay(gearDigitText.transform.parent as RectTransform);
+
+            if (impactAlertRoot != null && impactAlertRoot.activeSelf != isCrashed)
+                impactAlertRoot.SetActive(isCrashed);
+
+            if (isCrashed && impactAlertText != null)
+            {
+                float pulse = 0.78f + 0.22f * Mathf.Sin(Time.unscaledTime * 7f);
+                impactAlertText.color = new Color(1.0f, 0.34f, 0.28f, pulse);
+            }
+        }
+
+        private void BuildImpactAlertOverlay(RectTransform parent)
+        {
+            impactAlertRoot = new GameObject("ClusterImpactAlert", typeof(RectTransform));
+            impactAlertRoot.layer = parent.gameObject.layer;
+            var rt = impactAlertRoot.GetComponent<RectTransform>();
+            rt.SetParent(parent, false);
+            rt.anchoredPosition = new Vector2(-14f, 18f);
+            rt.sizeDelta = new Vector2(210f, 70f);
+
+            var lblGo = new GameObject("ImpactAlertTxt", typeof(RectTransform));
+            lblGo.layer = parent.gameObject.layer;
+            var lrt = lblGo.GetComponent<RectTransform>();
+            lrt.SetParent(rt, false);
+            lrt.anchoredPosition = Vector2.zero;
+            lrt.sizeDelta = new Vector2(180f, 64f);
+
+            impactAlertText = lblGo.AddComponent<TMPro.TextMeshProUGUI>();
+            if (gearDigitText != null && gearDigitText.font != null) impactAlertText.font = gearDigitText.font;
+            impactAlertText.fontSize = 24f;
+            impactAlertText.fontStyle = TMPro.FontStyles.Bold;
+            impactAlertText.alignment = TMPro.TextAlignmentOptions.Center;
+            impactAlertText.text = "IMPACT\nDETECTED";
+
+            if (warningTriangleSprite != null)
+            {
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    var wGo = new GameObject(side < 0 ? "WarnIconL" : "WarnIconR", typeof(RectTransform));
+                    wGo.layer = parent.gameObject.layer;
+                    var wrt = wGo.GetComponent<RectTransform>();
+                    wrt.SetParent(rt, false);
+                    wrt.anchoredPosition = new Vector2(side * 108f, 4f);
+                    wrt.sizeDelta = new Vector2(36f, 36f);
+                    var img = wGo.AddComponent<Image>();
+                    img.sprite = warningTriangleSprite;
+                    img.color = new Color(1.0f, 0.28f, 0.24f, 0.95f);
+                    img.raycastTarget = false;
+                }
             }
         }
     }

@@ -86,13 +86,13 @@ Material:
     - _AddPrecomputedVelocity: 0
     - _AlphaClip: 0
     - _AlphaToMask: 0
-    - _BacklightBoost: 2.55
-    - _BlackCut: 0.03
+    - _BacklightBoost: 1.32
+    - _BlackCut: 0.004
     - _Blend: 0
     - _BlendModePreserveSpecular: 1
     - _BumpScale: 1
-    - _ChromaGamma: 1.52
-    - _ChromaThreshold: 0.25
+    - _ChromaGamma: 1.58
+    - _ChromaThreshold: 0.34
     - _ClearCoatMask: 0
     - _ClearCoatSmoothness: 0
     - _ColorMask: 15
@@ -106,7 +106,7 @@ Material:
     - _GlossMapScale: 0
     - _Glossiness: 0
     - _GlossyReflections: 0
-    - _LumaThreshold: 0.34
+    - _LumaThreshold: 0.44
     - _Metallic: 0
     - _OcclusionStrength: 1
     - _Parallax: 0.005

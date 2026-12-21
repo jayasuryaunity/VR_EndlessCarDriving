@@ -95,6 +95,8 @@ namespace EndlessCarDriving.Vehicle
         public float CurrentThrottle => currentThrottle;
         public float NitroNormalized => nitroNormalized;
         public bool IsNitroActive => nitroActive;
+        public float NitroTorqueMult => nitroTorqueMult;
+        public float NitroDrainPerSec => nitroDrainPerSec;
         public int CurrentGear => gearShifter != null ? gearShifter.CurrentGear : 0;
         public int EffectiveForwardGear => prevEffectiveGear;
 
