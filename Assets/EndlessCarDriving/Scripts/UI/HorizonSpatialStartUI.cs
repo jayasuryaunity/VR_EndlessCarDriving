@@ -104,6 +104,7 @@ namespace EndlessCarDriving.UI
 
             if (panoramicRetryUI == null)
                 panoramicRetryUI = GetComponentInChildren<HorizonSpatialRetryUI>(true);
+            AutoResolveHudReferences();
 
             gm = EndlessGameManager.Instance;
             if (gm != null)
@@ -176,6 +177,29 @@ namespace EndlessCarDriving.UI
                 gearBracketImage.material = hudGearBracketRuntimeMat;
             }
             hasStarted = true;
+        }
+
+        private void AutoResolveHudReferences()
+        {
+            if (windshieldHudRoot == null)
+                windshieldHudRoot = transform.Find("WindshieldHUD_Canvas")?.gameObject;
+            if (windshieldHudRoot == null) return;
+
+            Transform root = windshieldHudRoot.transform;
+            if (nitroLiquidBar == null) nitroLiquidBar = FindChildComponent<Image>(root, "NitroLiquidBar");
+            if (nitroCylinderIcon == null) nitroCylinderIcon = FindChildComponent<Image>(root, "NitroCylinderIcon");
+            if (nitroPercentText == null) nitroPercentText = FindChildComponent<TMP_Text>(root, "NitroPercentVal");
+            if (canopyBrowImage == null) canopyBrowImage = FindChildComponent<Image>(root, "CanopyBrowPanel");
+            if (gearBracketImage == null) gearBracketImage = FindChildComponent<Image>(root, "GearBracketBg");
+            if (hudNitroParticles == null) hudNitroParticles = windshieldHudRoot.GetComponent<EndlessCarDriving.Vehicle.NitroBarParticleFX>();
+            if (nitroFillBar == nitroLiquidBar) nitroFillBar = null;
+        }
+
+        private static T FindChildComponent<T>(Transform root, string exactName) where T : Component
+        {
+            foreach (var c in root.GetComponentsInChildren<T>(true))
+                if (c.gameObject.name == exactName) return c;
+            return null;
         }
 
         private void OnDestroy()

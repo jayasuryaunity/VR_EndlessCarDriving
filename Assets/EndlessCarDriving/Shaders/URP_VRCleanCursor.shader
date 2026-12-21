@@ -14,7 +14,7 @@ Shader "EndlessCarDriving/URP_VRCleanCursor"
         Tags
         {
             "RenderPipeline" = "UniversalPipeline"
-            "Queue" = "Transparent+15"
+            "Queue" = "Transparent+58"
             "RenderType" = "Transparent"
             "IgnoreProjector" = "True"
         }
@@ -25,7 +25,7 @@ Shader "EndlessCarDriving/URP_VRCleanCursor"
             Tags { "LightMode" = "UniversalForward" }
             Blend SrcAlpha OneMinusSrcAlpha
             ZWrite Off
-            ZTest LEqual
+            ZTest Always
             Cull Back
 
             HLSLPROGRAM

@@ -11,6 +11,7 @@ namespace EndlessCarDriving.Vehicle
     public class CockpitEntryFade : MonoBehaviour
     {
         [SerializeField] private float fadeInSeconds = 0.55f;
+        [SerializeField] private Shader blackoutFadeShader;
 
         private void Start()
         {
@@ -24,7 +25,7 @@ namespace EndlessCarDriving.Vehicle
         private IEnumerator FadeInRoutine()
         {
             var rigCam = GetComponentInChildren<Camera>();
-            var sh = Shader.Find("EndlessCarDriving/URP_VRBlackoutFade");
+            var sh = blackoutFadeShader != null ? blackoutFadeShader : Shader.Find("EndlessCarDriving/URP_VRBlackoutFade");
             if (rigCam == null || sh == null)
                 yield break;
 

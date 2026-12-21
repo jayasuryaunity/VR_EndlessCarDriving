@@ -31,12 +31,12 @@ namespace EndlessCarDriving.Traffic
         [SerializeField] private float spawnHorizonAheadM = 430f;
         [SerializeField] private float minMenuAheadM = 38f;
         [SerializeField] private float minPlayAheadM = 46f;
-        [SerializeField] private float rearSpawnMinM = 28f;
-        [SerializeField] private float rearSpawnMaxM = 148f;
-        [SerializeField] private float recycleBehindM = 185f;
-        [SerializeField, Range(0.15f, 0.45f)] private float rearTrafficFraction = 0.28f;
-        [SerializeField] private int baseNormalTargetActive = 18;
-        [SerializeField] private int hardMaxActive = 32;
+        [SerializeField] private float rearSpawnMinM = 18f;
+        [SerializeField] private float rearSpawnMaxM = 125f;
+        [SerializeField] private float recycleBehindM = 155f;
+        [SerializeField, Range(0.15f, 0.45f)] private float rearTrafficFraction = 0.34f;
+        [SerializeField] private int baseNormalTargetActive = 16;
+        [SerializeField] private int hardMaxActive = 24;
 
         [Header("Stopped / Slowed Traffic Wave Events")]
         [SerializeField] private bool enableStoppedHazards = true;
@@ -206,7 +206,10 @@ namespace EndlessCarDriving.Traffic
         {
             if (newState == GameState.Playing && lastGameState != GameState.Paused)
             {
-                ResetTrafficForNewRun();
+                if (lastGameState == GameState.Menu && activeVehicles.Count > 0)
+                    PrepareTrafficForMenuToPlay();
+                else
+                    ResetTrafficForNewRun();
                 nextStoppedEventAt = Time.time + Random.Range(10f, 16f);
             }
             else if (newState == GameState.Menu)
@@ -214,6 +217,33 @@ namespace EndlessCarDriving.Traffic
                 ResetTrafficForNewRun();
             }
             lastGameState = newState;
+        }
+
+        private void PrepareTrafficForMenuToPlay()
+        {
+            float pZ = GetPlayerZ();
+            float clearBehindZ = pZ - 24f;
+            float clearAheadZ = pZ + minPlayAheadM;
+
+            for (int i = activeVehicles.Count - 1; i >= 0; i--)
+            {
+                var v = activeVehicles[i];
+                if (v == null)
+                {
+                    activeVehicles.RemoveAt(i);
+                    continue;
+                }
+
+                if (v.PosZ >= clearBehindZ && v.PosZ <= clearAheadZ)
+                {
+                    ReturnToPool(v);
+                    activeVehicles.RemoveAt(i);
+                }
+                else
+                {
+                    v.ClearHazardAndResetPass();
+                }
+            }
         }
 
         private void HandleTimeOfDayChanged(TimeOfDayMode tod)
@@ -351,7 +381,7 @@ namespace EndlessCarDriving.Traffic
                 if (isRearSpawn && agent.Class <= VehicleClass.SUV)
                 {
                     // Rear-mirror vehicles drive at confident highway speed so approaching/overtaking motion shows in mirrors
-                    float catchupMs = Mathf.Clamp((PlayerSpeedKmh + Random.Range(12f, 28f)) / 3.6f, 22f, 41.5f);
+                    float catchupMs = Mathf.Clamp((PlayerSpeedKmh + Random.Range(14f, 34f)) / 3.6f, 24f, 54f);
                     cruise = Mathf.Max(cruise, catchupMs);
                 }
                 agent.gameObject.SetActive(true);

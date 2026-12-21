@@ -12,7 +12,7 @@ namespace EndlessCarDriving.Traffic
     public class PlayerTrafficCollisionHandler : MonoBehaviour
     {
         [Header("Collision Tuning")]
-        [SerializeField] private float heavyCrashClosingKmh = 48f;
+        [SerializeField] private float heavyCrashClosingKmh = 40f;
         [SerializeField] private float heavyCrashCooldownSec = 0.65f;
         [SerializeField] private bool triggerGameOverOnHeavyCrash = true;
 
@@ -67,12 +67,12 @@ namespace EndlessCarDriving.Traffic
             if (count > 0) avgNormal /= count;
 
             float frontalDot = Mathf.Abs(Vector3.Dot(avgNormal.normalized, transform.forward));
-            bool isHeavyCrash = closingKmh >= heavyCrashClosingKmh && frontalDot >= 0.45f;
+            bool isHeavyCrash = closingKmh >= heavyCrashClosingKmh && frontalDot >= 0.35f;
             Vector3 hitPoint = count > 0 ? collision.GetContact(0).point : transform.position + transform.forward * 2.5f;
 
-            PulseImpactHaptics(avgNormal, isHeavyCrash ? 1.0f : 0.45f);
+            PulseImpactHaptics(avgNormal, isHeavyCrash ? 1.0f : Mathf.Clamp(closingKmh / 65f, 0.25f, 0.65f));
             if (crashVfx == null) crashVfx = GetComponent<PlayerCrashVFXController>();
-            crashVfx?.TriggerImpactPulse(hitPoint, isHeavyCrash);
+            crashVfx?.TriggerPhysicalImpact(hitPoint, avgNormal, closingKmh, agent.Class, isHeavyCrash);
 
             if (isHeavyCrash)
             {

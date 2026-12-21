@@ -32,6 +32,12 @@ namespace EndlessCarDriving.Vehicle
         [SerializeField] [Range(0f, 14f)] private float desktopSpeedFovKick = 9f;
         [SerializeField] private float exhaustBaseScale = 1f;
 
+        [Header("Bundled Shaders (Prevents Quest Stripping)")]
+        [SerializeField] private Shader nitroFlameShader;
+        [SerializeField] private Shader nitroAeroShader;
+        [SerializeField] private Shader nitroWarpShader;
+        [SerializeField] private Shader nitroParticleShader;
+
         private static readonly Vector3[] QuadExhaustLocalOffsets =
         {
             new Vector3(-0.79f, 0.24f, -2.87f),
@@ -178,11 +184,11 @@ namespace EndlessCarDriving.Vehicle
             // 5. Peripheral 3D Speed-Warp Tunnel + Peripheral Wind Streaks + Desktop FOV Kick
             UpdateSpeedWarp(speedBlend, boosting);
 
-            // 6. VR-Safe Post-Processing Velocity Focus
+            // 6. VR-Safe Post-Processing Velocity Focus (only engage ChromaticAberration while boosting to save GPU bandwidth)
             if (chromAb != null)
-                chromAb.intensity.Override(Mathf.Lerp(origChromIntensity, nitroChromaticPeak, boostBlend * 0.9f + speedBlend * 0.18f));
+                chromAb.intensity.Override(boostBlend > 0.01f ? Mathf.Lerp(origChromIntensity, nitroChromaticPeak, boostBlend) : origChromIntensity);
             if (vignette != null)
-                vignette.intensity.Override(Mathf.Lerp(origVignetteIntensity, Mathf.Min(0.45f, origVignetteIntensity + nitroVignetteBoost), boostBlend));
+                vignette.intensity.Override(boostBlend > 0.01f ? Mathf.Lerp(origVignetteIntensity, Mathf.Min(0.45f, origVignetteIntensity + nitroVignetteBoost), boostBlend) : origVignetteIntensity);
             if (hasEyeFov && eyeCamera != null && !XRSettings.isDeviceActive)
                 eyeCamera.fieldOfView = Mathf.Lerp(eyeCamera.fieldOfView, baseEyeFov + speedBlend * (desktopSpeedFovKick * 0.45f) + boostBlend * desktopSpeedFovKick, dt * 7f);
         }
@@ -329,13 +335,13 @@ namespace EndlessCarDriving.Vehicle
 
         private void EnsureMaterials()
         {
-            Shader flameSh = Shader.Find("EndlessCarDriving/VFX_NitroJetFlame");
+            Shader flameSh = nitroFlameShader != null ? nitroFlameShader : Shader.Find("EndlessCarDriving/VFX_NitroJetFlame");
             if (flameSh == null) flameSh = Shader.Find("Universal Render Pipeline/Unlit");
-            Shader aeroSh = Shader.Find("EndlessCarDriving/VFX_NitroAeroRibbon");
+            Shader aeroSh = nitroAeroShader != null ? nitroAeroShader : Shader.Find("EndlessCarDriving/VFX_NitroAeroRibbon");
             if (aeroSh == null) aeroSh = Shader.Find("Universal Render Pipeline/Unlit");
-            Shader warpSh = Shader.Find("EndlessCarDriving/VFX_SpeedWarpTunnel");
+            Shader warpSh = nitroWarpShader != null ? nitroWarpShader : Shader.Find("EndlessCarDriving/VFX_SpeedWarpTunnel");
             if (warpSh == null) warpSh = Shader.Find("Universal Render Pipeline/Unlit");
-            Shader particleSh = Shader.Find("EndlessCarDriving/VFX_NitroAdditiveParticle");
+            Shader particleSh = nitroParticleShader != null ? nitroParticleShader : Shader.Find("EndlessCarDriving/VFX_NitroAdditiveParticle");
             if (particleSh == null) particleSh = Shader.Find("Particles/Standard Unlit");
 
             softGlowTex = BuildSoftRadialTexture(64);

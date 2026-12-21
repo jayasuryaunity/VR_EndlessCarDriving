@@ -118,9 +118,20 @@ namespace EndlessCarDriving.Vehicle
         private float keyFlashUntil;
         private float popupRevealUntil;
         private float currentPopupAlpha = 0.85f;
+        private const int DirectLeftGrabId = -1920001;
+        private const int DirectRightGrabId = -1920002;
+
         private bool stickNeutralLatch = true;
         private bool hasStarted;
         private float lexusSeqVisualOffsetZ;
+        private VRCarController cachedCar;
+        private VRSteeringWheel cachedWheel;
+        private bool directGrabActive;
+        private bool directGrabIsRight = true;
+        private SphereCollider cachedKnobCollider;
+        private Transform leftControllerGrabLoc;
+        private Transform rightControllerGrabLoc;
+        private bool resolvedGrabLocations;
 
         public ShifterLayout LayoutMode => layoutMode;
         public SelectorMode CurrentSelectorMode => selectorMode;
@@ -201,6 +212,7 @@ namespace EndlessCarDriving.Vehicle
 
         private void Awake()
         {
+            cachedCar = transform.root.GetComponentInChildren<VRCarController>();
             if (holoBracketImage != null && holoBracketImage.material != null && holoBracketImage.material.HasProperty("_HoloColor"))
             {
                 holoBracketMat = new Material(holoBracketImage.material);
@@ -283,21 +295,29 @@ namespace EndlessCarDriving.Vehicle
             UpdateGateVisuals(highlighted: IsHovered);
         }
 
+        private float neutralHoldTimer;
+
         // --- Public Selection APIs (works seamlessly for Console Buttons, Paddles, Keys & Tests) ---
 
         public void SelectPark()
         {
             if (layoutMode == ShifterLayout.HPattern6Speed) { SelectNeutral(); return; }
+            var gm = Core.EndlessGameManager.Instance;
+            if (gm != null && gm.CurrentState == Core.GameState.Playing && cachedCar != null && Mathf.Abs(cachedCar.CurrentSpeedKmh) > 6f)
+            {
+                // Safety interlock: never jam into Park while moving above walking speed
+                return;
+            }
             ApplyLexusSelection(SelectorMode.Park, 0);
         }
 
         public void SelectReverse()
         {
             if (layoutMode == ShifterLayout.HPattern6Speed) { ShiftToGear(-1); return; }
-            var car = transform.root.GetComponentInChildren<VRCarController>();
-            if (car != null && car.CurrentSpeedKmh > 10f)
+            var car = cachedCar != null ? cachedCar : transform.root.GetComponentInChildren<VRCarController>();
+            if (car != null && car.CurrentSpeedKmh > 8f)
             {
-                // Safety interlock: never snap into Reverse while driving forward above 10 km/h
+                // Safety interlock: never snap into Reverse while driving forward above 8 km/h
                 return;
             }
             ApplyLexusSelection(SelectorMode.Reverse, -1);
@@ -448,6 +468,7 @@ namespace EndlessCarDriving.Vehicle
 
             if (!inputAllowed)
             {
+                ReleaseDirectGrab();
                 if (!IsGrabbed)
                     SnapVisualToCurrentState(immediate: false, dt: dt);
                 else
@@ -457,10 +478,12 @@ namespace EndlessCarDriving.Vehicle
             }
 
             AutoResolveHandAnchors();
+            UpdateDirectGripGrab();
 
             bool grabbed = IsGrabbed;
             if (!grabbed)
             {
+                neutralHoldTimer = 0f;
                 ProcessKeyboardQuickShift();
                 ProcessVRControllerShortcuts();
                 SnapVisualToCurrentState(immediate: false, dt: dt);
@@ -547,14 +570,36 @@ namespace EndlessCarDriving.Vehicle
                     SelectDriveAuto();
                     TriggerHaptic(grabbedByRight ? OVRInput.Controller.RTouch : OVRInput.Controller.LTouch, 0.38f, 0.05f);
                 }
-                else if (Mathf.Abs(clampZ) <= 0.011f && (selectorMode == SelectorMode.Manual || selectorMode == SelectorMode.Reverse || selectorMode == SelectorMode.DriveAuto))
+                else if (Mathf.Abs(clampZ) <= 0.008f && (selectorMode == SelectorMode.Manual || selectorMode == SelectorMode.Reverse || selectorMode == SelectorMode.DriveAuto))
                 {
-                    // Allow clean pass-through Neutral when pulled deliberately near center on left rail
-                    if (selectorMode != SelectorMode.Neutral && clampX < -0.008f)
+                    // Allow Neutral on deliberate center-left cross; when driving fast (>12 km/h), require holding detent 0.25s so accidental brush never cuts power
+                    bool highSpeed = cachedCar != null && Mathf.Abs(cachedCar.CurrentSpeedKmh) > 12f;
+                    if (selectorMode != SelectorMode.Neutral && clampX < -0.013f)
                     {
-                        SelectNeutral();
-                        TriggerHaptic(grabbedByRight ? OVRInput.Controller.RTouch : OVRInput.Controller.LTouch, 0.20f, 0.035f);
+                        if (highSpeed)
+                        {
+                            neutralHoldTimer += Time.deltaTime;
+                            if (neutralHoldTimer >= 0.25f)
+                            {
+                                neutralHoldTimer = 0f;
+                                SelectNeutral();
+                                TriggerHaptic(grabbedByRight ? OVRInput.Controller.RTouch : OVRInput.Controller.LTouch, 0.20f, 0.035f);
+                            }
+                        }
+                        else
+                        {
+                            SelectNeutral();
+                            TriggerHaptic(grabbedByRight ? OVRInput.Controller.RTouch : OVRInput.Controller.LTouch, 0.20f, 0.035f);
+                        }
                     }
+                    else
+                    {
+                        neutralHoldTimer = 0f;
+                    }
+                }
+                else
+                {
+                    neutralHoldTimer = 0f;
                 }
             }
         }
@@ -872,6 +917,9 @@ namespace EndlessCarDriving.Vehicle
                 HasSelectingSide(isdkTouchGrabInteractable, out right))
                 return right;
 
+            if (directGrabActive)
+                return directGrabIsRight;
+
             if (leftHandAnchor != null && rightHandAnchor != null)
                 return (grabWorld - rightHandAnchor.position).sqrMagnitude <= (grabWorld - leftHandAnchor.position).sqrMagnitude;
 
@@ -902,28 +950,33 @@ namespace EndlessCarDriving.Vehicle
             if (IsGrabbed) return;
 
             // Right Thumbstick up/down = sequential gear shift; push left = toggle Auto D / Manual M
-            Vector2 rightStick = OVRInput.Get(OVRInput.Axis2D.SecondaryThumbstick);
+            Vector2 rightStick = OVRInput.Get(OVRInput.RawAxis2D.RThumbstick, OVRInput.Controller.Touch);
+            if (rightStick.sqrMagnitude <= 0.0025f)
+                rightStick = OVRInput.Get(OVRInput.RawAxis2D.RThumbstick, OVRInput.Controller.RTouch);
             if (rightStick.sqrMagnitude <= 0.0025f)
             {
                 var rightDev = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(UnityEngine.XR.XRNode.RightHand);
-                if (rightDev.isValid) rightDev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primary2DAxis, out rightStick);
+                if (rightDev.isValid &&
+                    (rightDev.characteristics & UnityEngine.XR.InputDeviceCharacteristics.Controller) != 0)
+                    rightDev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primary2DAxis, out rightStick);
             }
 
             if (stickNeutralLatch)
             {
-                if (rightStick.y >= 0.65f)
+                // Right thumbstick up/down shifts ONLY in Manual mode so pressing nearby A/B Nitro never bumps DriveAuto out of D
+                if (selectorMode == SelectorMode.Manual && rightStick.y >= 0.85f && Mathf.Abs(rightStick.x) < 0.45f)
                 {
                     stickNeutralLatch = false;
                     ShiftManualDelta(+1);
                     TriggerHaptic(OVRInput.Controller.RTouch, 0.35f, 0.05f);
                 }
-                else if (rightStick.y <= -0.65f)
+                else if (selectorMode == SelectorMode.Manual && rightStick.y <= -0.85f && Mathf.Abs(rightStick.x) < 0.45f)
                 {
                     stickNeutralLatch = false;
                     ShiftManualDelta(-1);
                     TriggerHaptic(OVRInput.Controller.RTouch, 0.35f, 0.05f);
                 }
-                else if (rightStick.x <= -0.75f && layoutMode == ShifterLayout.LexusDirectShift10Speed)
+                else if (rightStick.x <= -0.92f && Mathf.Abs(rightStick.y) < 0.28f && layoutMode == ShifterLayout.LexusDirectShift10Speed)
                 {
                     stickNeutralLatch = false;
                     ToggleAutoManual();
@@ -936,8 +989,12 @@ namespace EndlessCarDriving.Vehicle
             }
 
             // Left Controller X / Y = Lexus Steering Paddle Shifter Down / Up
-            if (OVRInput.GetDown(OVRInput.Button.Three)) PulsePaddleShift(-1);
-            if (OVRInput.GetDown(OVRInput.Button.Four)) PulsePaddleShift(+1);
+            if (OVRInput.GetDown(OVRInput.RawButton.X, OVRInput.Controller.Touch) ||
+                OVRInput.GetDown(OVRInput.RawButton.X, OVRInput.Controller.LTouch))
+                PulsePaddleShift(-1);
+            if (OVRInput.GetDown(OVRInput.RawButton.Y, OVRInput.Controller.Touch) ||
+                OVRInput.GetDown(OVRInput.RawButton.Y, OVRInput.Controller.LTouch))
+                PulsePaddleShift(+1);
         }
 
         private void ProcessKeyboardQuickShift()
@@ -979,6 +1036,113 @@ namespace EndlessCarDriving.Vehicle
                 var t = root.Find("Player/TrackingSpace/[BuildingBlock] Hand Tracking right");
                 if (t != null) rightOvrHand = t.GetComponent<OVRHand>();
             }
+            VRSteeringWheel.ResolveControllerGrabLocations(root, ref leftControllerGrabLoc, ref rightControllerGrabLoc, ref resolvedGrabLocations);
+        }
+
+        private void UpdateDirectGripGrab()
+        {
+            if (isdkGrabbable == null) return;
+
+            bool isdkSelected =
+                HasSelectingSide(isdkGrabInteractable, out _) ||
+                HasSelectingSide(isdkHandGrabInteractable, out _) ||
+                HasSelectingSide(isdkTouchGrabInteractable, out _);
+
+            if (isdkSelected)
+            {
+                ReleaseDirectGrab();
+                return;
+            }
+
+            if (cachedWheel == null && transform.root != null)
+                cachedWheel = transform.root.GetComponentInChildren<VRSteeringWheel>(true);
+
+            Transform targetPt = knobGrabPoint != null ? knobGrabPoint : (leverPivot != null ? leverPivot : transform);
+            if (cachedKnobCollider == null && knobGrabPoint != null)
+                cachedKnobCollider = knobGrabPoint.GetComponent<SphereCollider>();
+
+            float knobSurface = cachedKnobCollider != null
+                ? cachedKnobCollider.radius * Mathf.Max(knobGrabPoint.lossyScale.x, Mathf.Max(knobGrabPoint.lossyScale.y, knobGrabPoint.lossyScale.z))
+                : 0.08f;
+
+            if (directGrabActive)
+            {
+                bool isLeft = !directGrabIsRight;
+                Transform anchor = isLeft ? leftHandAnchor : rightHandAnchor;
+                Transform grabLoc = isLeft ? leftControllerGrabLoc : rightControllerGrabLoc;
+                float grip = VRSteeringWheel.ReadControllerGripValue(isLeft);
+
+                if (anchor == null)
+                {
+                    ReleaseDirectGrab();
+                    return;
+                }
+
+                float dist = Vector3.Distance(anchor.position, targetPt.position);
+                if (grabLoc != null)
+                    dist = Mathf.Min(dist, Vector3.Distance(grabLoc.position, targetPt.position));
+
+                if (grip < 0.35f || dist > 0.50f)
+                {
+                    ReleaseDirectGrab();
+                }
+                else
+                {
+                    int pid = isLeft ? DirectLeftGrabId : DirectRightGrabId;
+                    isdkGrabbable.ProcessPointerEvent(new PointerEvent(pid, PointerEventType.Move, new Pose(anchor.position, anchor.rotation), null));
+                }
+                return;
+            }
+
+            // Try Right hand first (center console shifter), then Left hand.
+            if (TryStartDirectSideGrab(false, targetPt.position, knobSurface)) return;
+            TryStartDirectSideGrab(true, targetPt.position, knobSurface);
+        }
+
+        private bool TryStartDirectSideGrab(bool isLeft, Vector3 knobWorld, float knobSurface)
+        {
+            if (cachedWheel != null && (isLeft ? cachedWheel.IsLeftHandGrabbing : cachedWheel.IsRightHandGrabbing))
+                return false;
+
+            Transform anchor = isLeft ? leftHandAnchor : rightHandAnchor;
+            if (anchor == null) return false;
+
+            float grip = VRSteeringWheel.ReadControllerGripValue(isLeft);
+            if (grip < 0.60f) return false;
+
+            Transform grabLoc = isLeft ? leftControllerGrabLoc : rightControllerGrabLoc;
+            float dist = Vector3.Distance(anchor.position, knobWorld);
+            if (grabLoc != null)
+                dist = Mathf.Min(dist, Vector3.Distance(grabLoc.position, knobWorld));
+
+            if (dist > knobSurface + 0.085f) return false;
+
+            directGrabActive = true;
+            directGrabIsRight = !isLeft;
+            int pid = isLeft ? DirectLeftGrabId : DirectRightGrabId;
+            VRSteeringWheel.SendDirectPointerHoverSelect(isdkGrabbable, pid, new Pose(anchor.position, anchor.rotation));
+            return true;
+        }
+
+        private void ReleaseDirectGrab()
+        {
+            if (!directGrabActive || isdkGrabbable == null)
+            {
+                directGrabActive = false;
+                return;
+            }
+
+            bool isLeft = !directGrabIsRight;
+            Transform anchor = isLeft ? leftHandAnchor : rightHandAnchor;
+            Pose pose = anchor != null ? new Pose(anchor.position, anchor.rotation) : Pose.identity;
+            int pid = isLeft ? DirectLeftGrabId : DirectRightGrabId;
+            VRSteeringWheel.SendDirectPointerRelease(isdkGrabbable, pid, pose);
+            directGrabActive = false;
+        }
+
+        private void OnDisable()
+        {
+            ReleaseDirectGrab();
         }
 
         private void AutoResolveISDK()
@@ -998,7 +1162,6 @@ namespace EndlessCarDriving.Vehicle
 
         private void TriggerHaptic(OVRInput.Controller ctrl, float strength, float duration)
         {
-            if (!OVRInput.IsControllerConnected(ctrl)) return;
             OVRInput.SetControllerVibration(0.6f, strength, ctrl);
             hapticClearTime = Time.unscaledTime + duration;
         }

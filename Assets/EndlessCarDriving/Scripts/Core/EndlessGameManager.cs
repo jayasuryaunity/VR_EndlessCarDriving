@@ -167,6 +167,7 @@ namespace EndlessCarDriving.Core
                 return;
             }
             Instance = this;
+            ConfigureQuestPerformance();
 
             highScore = PlayerPrefs.GetFloat(HighScoreKey, 0f);
             bestDistanceKm = PlayerPrefs.GetFloat(BestDistKey, 0f);
@@ -428,6 +429,59 @@ namespace EndlessCarDriving.Core
                 }
                 RenderSettings.ambientLight = new Color(0.42f, 0.48f, 0.56f);
                 RenderSettings.fogColor = new Color(0.68f, 0.78f, 0.88f);
+            }
+        }
+
+        private static void ConfigureQuestPerformance()
+        {
+            QualitySettings.vSyncCount = 0;
+            QualitySettings.antiAliasing = 4;
+            QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;
+            Application.targetFrameRate = 90;
+            Time.fixedDeltaTime = 1f / 72f;
+            Time.maximumDeltaTime = 0.1f;
+
+            if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset urpAsset)
+            {
+                urpAsset.msaaSampleCount = 4;
+                urpAsset.supportsHDR = false;
+            }
+
+            try
+            {
+                if (OVRManager.isHmdPresent)
+                {
+                    OVRManager.foveatedRenderingLevel = OVRManager.FoveatedRenderingLevel.Low;
+                    OVRManager.useDynamicFoveatedRendering = false;
+                    OVRManager.suggestedCpuPerfLevel = OVRManager.ProcessorPerformanceLevel.SustainedHigh;
+                    OVRManager.suggestedGpuPerfLevel = OVRManager.ProcessorPerformanceLevel.SustainedHigh;
+
+                    var hs = OVRManager.systemHeadsetType;
+                    bool quest3Class = hs == OVRManager.SystemHeadsetType.Meta_Quest_3 ||
+                                       hs == OVRManager.SystemHeadsetType.Meta_Quest_3S;
+                    UnityEngine.XR.XRSettings.eyeTextureResolutionScale = quest3Class ? 1.12f : 1.0f;
+
+                    var disp = OVRManager.display;
+                    if (disp != null)
+                    {
+                        float[] freqs = disp.displayFrequenciesAvailable;
+                        if (freqs != null && freqs.Length > 0)
+                        {
+                            float best = 72f;
+                            for (int i = 0; i < freqs.Length; i++)
+                            {
+                                if (freqs[i] >= 72f && freqs[i] <= 90f && freqs[i] > best)
+                                    best = freqs[i];
+                            }
+                            disp.displayFrequency = best;
+                            Time.fixedDeltaTime = 1f / Mathf.Clamp(best, 72f, 90f);
+                        }
+                    }
+                }
+            }
+            catch
+            {
+                // Non-OVR preview runtime: ignore safely
             }
         }
 

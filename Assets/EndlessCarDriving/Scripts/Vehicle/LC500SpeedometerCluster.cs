@@ -102,6 +102,7 @@ namespace EndlessCarDriving.Vehicle
             if (carController == null) carController = GetComponentInParent<VRCarController>();
             if (gearShifter == null && carController != null) gearShifter = carController.GetComponentInChildren<VRGearShifter>();
             gm = EndlessGameManager.Instance;
+            AutoResolveNitroReferences();
 
             if (Application.isPlaying)
             {
@@ -118,6 +119,23 @@ namespace EndlessCarDriving.Vehicle
             }
 
             RefreshClusterVisuals(immediate: true);
+        }
+
+        private void AutoResolveNitroReferences()
+        {
+            if (nitroArcOverlay == null) nitroArcOverlay = FindChildComponent<Image>("N2OArcOverlay");
+            if (nitroCapacitorBar == null) nitroCapacitorBar = FindChildComponent<Image>("N2OCapacitorBar");
+            if (nitroPercentText == null) nitroPercentText = FindChildComponent<TMP_Text>("NitroPercentTxt");
+            if (nitroBurnTimeText == null) nitroBurnTimeText = FindChildComponent<TMP_Text>("NitroBurnVal");
+            if (nitroMultText == null) nitroMultText = FindChildComponent<TMP_Text>("NitroMultVal");
+            if (nitroPressureText == null) nitroPressureText = FindChildComponent<TMP_Text>("NitroPressureVal");
+        }
+
+        private T FindChildComponent<T>(string exactName) where T : Component
+        {
+            foreach (var c in GetComponentsInChildren<T>(true))
+                if (c.gameObject.name == exactName) return c;
+            return null;
         }
 
         private void OnDestroy()

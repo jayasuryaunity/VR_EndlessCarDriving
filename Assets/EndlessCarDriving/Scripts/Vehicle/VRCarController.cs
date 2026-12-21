@@ -1,5 +1,7 @@
 using System;
 using UnityEngine;
+using UnityEngine.XR;
+using Oculus.Interaction;
 using EndlessCarDriving.Core;
 using EndlessCarDriving.UI;
 
@@ -8,8 +10,8 @@ namespace EndlessCarDriving.Vehicle
     /// <summary>
     /// 4-Wheel Lexus LC 500 5.0L NA V8 VR Car Controller integrating realistic WheelCollider
     /// suspension/grip, Direct-Shift 10-speed Auto (D) + Manual (M1..M10) + P/R/N transmission,
-    /// Right Trigger gas, Left Trigger brakes, Right Controller A/B Nitrous,
-    /// VR steering wheel grab + thumbstick/keyboard assist, and live cluster + HUD telemetry.
+    /// Right Trigger gas (requires grabbing steering wheel), Left Trigger brakes, Right Controller A/B Nitrous,
+    /// VR steering wheel grab control, and live cluster + HUD telemetry.
     /// </summary>
     [RequireComponent(typeof(Rigidbody))]
     public class VRCarController : MonoBehaviour
@@ -75,6 +77,7 @@ namespace EndlessCarDriving.Vehicle
 
         private float currentRpm = 720f;
         private float currentThrottle;
+        private float launchThrottleSmoothed;
         private float nitroNormalized = 1f;
         private bool nitroActive;
         private int activeForwardGear = 1;
@@ -83,6 +86,16 @@ namespace EndlessCarDriving.Vehicle
         private float shiftCutUntil;
         private float downshiftBlipBoost;
         private GameState lastKnownState = GameState.Menu;
+        private RayInteractor[] rigRayInteractors;
+        private ControllerSelector[] rigRaySelectors;
+        private GameObject[] rigRayVisuals;
+        private bool rayInteractorsActive = true;
+        private bool attemptedThrottleWithoutWheel;
+        private GameObject[] ctrlFolderSides = new GameObject[2];
+        private GameObject[] ctrlNoHandSides = new GameObject[2];
+        private GameObject[] ctrlHandSides = new GameObject[2];
+        private ActiveStateTracker[] ctrlNoHandTrackers = new ActiveStateTracker[2];
+        private ActiveStateTracker[] ctrlHandTrackers = new ActiveStateTracker[2];
 
         // Optional script-driven test input overrides for deterministic Play Mode physics verification
         private bool overrideInputsActive;
@@ -134,7 +147,11 @@ namespace EndlessCarDriving.Vehicle
             if (gearShifter == null) gearShifter = GetComponentInChildren<VRGearShifter>();
 
             ConfigureRigidbody();
+            ConfigureWheelSubstepsAndTraction();
             CacheInitialTransforms();
+            CacheDrivingRayInteractors();
+            CacheControllerGrabRig();
+            SyncControllerGrabRig();
         }
 
         private void Start()
@@ -155,15 +172,17 @@ namespace EndlessCarDriving.Vehicle
             if (cockpitUI == null) cockpitUI = FindAnyObjectByType<HorizonSpatialStartUI>();
 
             bool isPlaying = gm != null && gm.CurrentState == GameState.Playing;
+            SyncControllerGrabRig();
+            SetDrivingRayInteractorsEnabled(!isPlaying);
 
             if (gm != null && (gm.CurrentState == GameState.Playing || gm.CurrentState == GameState.Paused) && IsPausePressed())
                 gm.TogglePause();
 
-            bool leftUsedByShifter = gearShifter != null && gearShifter.IsLeftHandGrabbing;
-            bool rightUsedByShifter = gearShifter != null && gearShifter.IsRightHandGrabbing;
-
             if (gearShifter != null)
                 gearShifter.UpdateShifter(isPlaying, Time.deltaTime);
+
+            bool leftUsedByShifter = gearShifter != null && gearShifter.IsLeftHandGrabbing;
+            bool rightUsedByShifter = gearShifter != null && gearShifter.IsRightHandGrabbing;
 
             float forwardSpeedMs = carRb != null ? Vector3.Dot(carRb.linearVelocity, transform.forward) : 0f;
             if (steeringWheel != null && !overrideInputsActive)
@@ -182,7 +201,8 @@ namespace EndlessCarDriving.Vehicle
                 gearShifter.CurrentSelectorMode == VRGearShifter.SelectorMode.Park ||
                 gearShifter.CurrentGear == 0;
             bool inReverse = gearShifter != null && gearShifter.CurrentSelectorMode == VRGearShifter.SelectorMode.Reverse;
-            bool showShiftHint = (inNeutralOrPark && throttle > 0.15f) || inReverse;
+            bool showGrabWheelHint = attemptedThrottleWithoutWheel && !inNeutralOrPark;
+            bool showShiftHint = (inNeutralOrPark && (throttle > 0.15f || attemptedThrottleWithoutWheel)) || inReverse || showGrabWheelHint;
 
             string gearText = "N";
             if (gearShifter != null)
@@ -192,15 +212,20 @@ namespace EndlessCarDriving.Vehicle
                     : gearShifter.CurrentGearLabel;
             }
             cockpitUI?.UpdateTelemetry(CurrentSpeedKmh, nitroNormalized, gearText, currentRpm / redlineRpm, showShiftHint, nitroActive);
-            if (inReverse && showShiftHint && cockpitUI != null)
+            if (showGrabWheelHint && cockpitUI != null)
             {
                 var sh = cockpitUI.transform.Find("WindshieldHUD_Canvas/ShiftHint")?.GetComponent<TMPro.TMP_Text>();
-                if (sh != null) sh.text = "REVERSE GEAR (R)  •  PRESS T / PULL STICK FOR DRIVE (D)";
+                if (sh != null) sh.text = "GRAB STEERING WHEEL (GRIP) TO DRIVE";
+            }
+            else if (inReverse && showShiftHint && cockpitUI != null)
+            {
+                var sh = cockpitUI.transform.Find("WindshieldHUD_Canvas/ShiftHint")?.GetComponent<TMPro.TMP_Text>();
+                if (sh != null) sh.text = "REVERSE GEAR (R)  •  PULL SHIFTER DOWN FOR DRIVE (D)";
             }
             else if (inNeutralOrPark && showShiftHint && cockpitUI != null)
             {
                 var sh = cockpitUI.transform.Find("WindshieldHUD_Canvas/ShiftHint")?.GetComponent<TMPro.TMP_Text>();
-                if (sh != null) sh.text = "SHIFT TO D OR M1  (GRAB SHIFTER / T OR 1)";
+                if (sh != null) sh.text = "SHIFT TO D OR M1  (GRAB SHIFTER WITH GRIP)";
             }
         }
 
@@ -303,7 +328,7 @@ namespace EndlessCarDriving.Vehicle
             {
                 float targetNeutralRpm = Mathf.Lerp(idleRpm, redlineRpm * 0.94f, throttle);
                 currentRpm = Mathf.MoveTowards(currentRpm, targetNeutralRpm, (throttle > 0.05f ? 5800f : 2700f) * dt);
-                SetAllWheelTorques(0f, brake * maxBrakeTorqueNm + 35f);
+                SetAllWheelTorques(0f, brake * maxBrakeTorqueNm + 8f);
             }
             else
             {
@@ -322,18 +347,28 @@ namespace EndlessCarDriving.Vehicle
 
                 if (overGearLimit || shiftCutting)
                 {
+                    // Soft fuel-cut at rev limiter without dragging brakes mid-shift
                     driveTorquePerWheel = 0f;
-                    if (overGearLimit) totalBrakeTorque += 180f;
+                    launchThrottleSmoothed = Mathf.MoveTowards(launchThrottleSmoothed, 0f, dt * 16f);
                 }
                 else if (throttle > 0.02f)
                 {
-                    float engineTq = peakEngineTorqueNm * accelMult * torqueCurve * throttle * (nitroActive ? nitroTorqueMult : 1f);
+                    // Progressive low-speed clutch/throttle ramp prevents WheelCollider static stick-slip shutter on launch
+                    float absSpeedKmh = Mathf.Abs(signedSpeedKmh);
+                    float rampRate = absSpeedKmh < 22f ? 7.5f : 20f;
+                    launchThrottleSmoothed = Mathf.MoveTowards(launchThrottleSmoothed, throttle, dt * rampRate);
+                    float launchTorqueEnvelope = Mathf.Lerp(0.62f, 1.0f, Mathf.Clamp01(absSpeedKmh / 14f));
+
+                    float engineTq = peakEngineTorqueNm * accelMult * torqueCurve * launchThrottleSmoothed * launchTorqueEnvelope * (nitroActive ? nitroTorqueMult : 1f);
                     float axleTotalTorque = engineTq * ratio * finalDriveRatio;
                     driveTorquePerWheel = axleTotalTorque * 0.25f;
                 }
                 else
                 {
-                    totalBrakeTorque += Mathf.Abs(ratio) * 26f;
+                    launchThrottleSmoothed = Mathf.MoveTowards(launchThrottleSmoothed, 0f, dt * 24f);
+                    totalBrakeTorque += Mathf.Abs(ratio) * 6f;
+                    if (Mathf.Abs(signedSpeedKmh) < 1.5f)
+                        totalBrakeTorque = Mathf.Max(totalBrakeTorque, 120f);
                 }
 
                 SetAllWheelTorques(driveTorquePerWheel, totalBrakeTorque);
@@ -360,15 +395,15 @@ namespace EndlessCarDriving.Vehicle
             float downRpmThresh = throttle > 0.72f ? 4400f : 1650f;
             float gearTopKmh = maxKmhArr[Mathf.Clamp(activeForwardGear + 1, 2, maxKmhArr.Length - 1)] * speedMult;
 
-            if (activeForwardGear < maxFwd && throttle > 0.08f && (currentRpm >= upRpmThresh || absSpeedKmh >= gearTopKmh * 0.96f))
+            if (activeForwardGear < maxFwd && throttle > 0.08f && (currentRpm >= upRpmThresh || absSpeedKmh >= gearTopKmh * 0.93f))
             {
                 activeForwardGear++;
-                autoShiftCooldownUntil = Time.time + 0.42f;
+                autoShiftCooldownUntil = Time.time + 0.22f;
             }
             else if (activeForwardGear > 1 && (currentRpm <= downRpmThresh || absSpeedKmh < maxKmhArr[activeForwardGear] * speedMult * 0.42f))
             {
                 activeForwardGear--;
-                autoShiftCooldownUntil = Time.time + 0.42f;
+                autoShiftCooldownUntil = Time.time + 0.32f;
             }
         }
 
@@ -376,9 +411,14 @@ namespace EndlessCarDriving.Vehicle
         {
             if (newState == GameState.Playing && lastKnownState != GameState.Paused)
             {
-                ResetVehicleForNewRun();
+                if (lastKnownState != GameState.Menu)
+                    ResetVehicleForNewRun();
+                else
+                    ResetVelocitiesAndHoldClearForLaunch();
                 // Start every run in Drive Auto (D) so W / Right Trigger immediately accelerates forward.
                 gearShifter?.SelectDriveAuto();
+                SetAllWheelTorques(0f, 0f);
+                carRb?.WakeUp();
             }
             else if (newState == GameState.Menu)
             {
@@ -403,6 +443,7 @@ namespace EndlessCarDriving.Vehicle
             nitroActive = false;
             currentRpm = idleRpm;
             currentThrottle = 0f;
+            launchThrottleSmoothed = 0f;
             activeForwardGear = 1;
             prevEffectiveGear = 0;
             downshiftBlipBoost = 0f;
@@ -411,6 +452,25 @@ namespace EndlessCarDriving.Vehicle
             steeringWheel?.ResetWheel();
             ApplyParkHold();
             UpdateVisualWheels(0f);
+        }
+
+        private void ResetVelocitiesAndHoldClearForLaunch()
+        {
+            if (carRb != null)
+            {
+                carRb.linearVelocity = Vector3.zero;
+                carRb.angularVelocity = Vector3.zero;
+            }
+            nitroNormalized = 1f;
+            nitroActive = false;
+            currentRpm = idleRpm;
+            currentThrottle = 0f;
+            launchThrottleSmoothed = 0f;
+            activeForwardGear = 1;
+            prevEffectiveGear = 0;
+            downshiftBlipBoost = 0f;
+            CurrentSpeedKmh = 0f;
+            SetAllWheelTorques(0f, 0f);
         }
 
         private void ApplyParkHold()
@@ -505,29 +565,40 @@ namespace EndlessCarDriving.Vehicle
         {
             if (overrideInputsActive)
             {
+                attemptedThrottleWithoutWheel = false;
                 throttle = overrideThrottle;
                 brake = overrideBrake;
                 nitroBtn = overrideNitro;
                 return;
             }
 
-            throttle = OVRInput.Get(OVRInput.Axis1D.SecondaryIndexTrigger);
-            brake = OVRInput.Get(OVRInput.Axis1D.PrimaryIndexTrigger);
-            nitroBtn = OVRInput.Get(OVRInput.Button.One) || OVRInput.Get(OVRInput.Button.Two);
+            // Read RAW Touch axes explicitly across Controller.Touch and individual Touch masks.
+            // Never use Controller.Active here: when Natural hand poses coexist on OculusLoader,
+            // activeControllerType drops RTouch or resolves RTouch alone where SecondaryIndexTrigger == None
+            // and PrimaryIndexTrigger == RIndexTrigger (which would apply full brake on gas press).
+            throttle = Mathf.Max(
+                OVRInput.Get(OVRInput.RawAxis1D.RIndexTrigger, OVRInput.Controller.Touch),
+                OVRInput.Get(OVRInput.RawAxis1D.RIndexTrigger, OVRInput.Controller.RTouch));
+            brake = Mathf.Max(
+                OVRInput.Get(OVRInput.RawAxis1D.LIndexTrigger, OVRInput.Controller.Touch),
+                OVRInput.Get(OVRInput.RawAxis1D.LIndexTrigger, OVRInput.Controller.LTouch));
+            nitroBtn =
+                OVRInput.Get(OVRInput.RawButton.A, OVRInput.Controller.Touch) ||
+                OVRInput.Get(OVRInput.RawButton.A, OVRInput.Controller.RTouch) ||
+                OVRInput.Get(OVRInput.RawButton.B, OVRInput.Controller.Touch) ||
+                OVRInput.Get(OVRInput.RawButton.B, OVRInput.Controller.RTouch);
 
-            var rightDev = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(UnityEngine.XR.XRNode.RightHand);
-            if (rightDev.isValid)
-            {
-                if (rightDev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.trigger, out float xrThrottle))
-                    throttle = Mathf.Max(throttle, xrThrottle);
-                if (rightDev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primaryButton, out bool xrNitroA) && xrNitroA)
-                    nitroBtn = true;
-                if (rightDev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.secondaryButton, out bool xrNitroB) && xrNitroB)
-                    nitroBtn = true;
-            }
-            var leftDev = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(UnityEngine.XR.XRNode.LeftHand);
-            if (leftDev.isValid && leftDev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.trigger, out float xrBrake))
-                brake = Mathf.Max(brake, xrBrake);
+            // Un-gated XR InputDevice fallback (guarded by Controller characteristic, NOT HandTracking)
+            ReadXRControllerTriggersAndButtons(ref throttle, ref brake, ref nitroBtn);
+
+#if ENABLE_INPUT_SYSTEM
+            ReadInputSystemXRTriggers(ref throttle, ref brake);
+#endif
+
+            throttle = ApplyTriggerDeadzone(throttle, 0.08f);
+            brake = ApplyTriggerDeadzone(brake, 0.18f);
+            // Suppress accidental resting-finger brake feather while pulling hard on throttle
+            if (throttle > 0.55f && brake < 0.24f) brake = 0f;
 
 #if ENABLE_INPUT_SYSTEM
             var kb = UnityEngine.InputSystem.Keyboard.current;
@@ -538,16 +609,168 @@ namespace EndlessCarDriving.Vehicle
                 if (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed || kb.spaceKey.isPressed) nitroBtn = true;
             }
 #endif
+
+            bool wheelGrabbed = steeringWheel != null && steeringWheel.IsGrabbed;
+            if (!wheelGrabbed)
+            {
+                attemptedThrottleWithoutWheel = throttle > 0.15f;
+                throttle = 0f;
+                nitroBtn = false;
+            }
+            else
+            {
+                attemptedThrottleWithoutWheel = false;
+            }
+        }
+
+        private static bool IsPhysicalXRController(UnityEngine.XR.InputDevice dev)
+        {
+            if (!dev.isValid) return false;
+            var ch = dev.characteristics;
+            return (ch & InputDeviceCharacteristics.Controller) != 0 &&
+                   (ch & InputDeviceCharacteristics.HandTracking) == 0;
+        }
+
+        private static void ReadXRControllerTriggersAndButtons(ref float throttle, ref float brake, ref bool nitroBtn)
+        {
+            var rightDev = InputDevices.GetDeviceAtXRNode(XRNode.RightHand);
+            if (IsPhysicalXRController(rightDev))
+            {
+                if (rightDev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.trigger, out float xrThrottle))
+                    throttle = Mathf.Max(throttle, xrThrottle);
+                if (rightDev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primaryButton, out bool xrNitroA) && xrNitroA)
+                    nitroBtn = true;
+                if (rightDev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.secondaryButton, out bool xrNitroB) && xrNitroB)
+                    nitroBtn = true;
+            }
+
+            var leftDev = InputDevices.GetDeviceAtXRNode(XRNode.LeftHand);
+            if (IsPhysicalXRController(leftDev) && leftDev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.trigger, out float xrBrake))
+                brake = Mathf.Max(brake, xrBrake);
+        }
+
+#if ENABLE_INPUT_SYSTEM
+        private static void ReadInputSystemXRTriggers(ref float throttle, ref float brake)
+        {
+            var devices = UnityEngine.InputSystem.InputSystem.devices;
+            for (int i = 0; i < devices.Count; i++)
+            {
+                if (devices[i] is not UnityEngine.InputSystem.XR.XRController xrc || !xrc.added) continue;
+                var trig = xrc.TryGetChildControl<UnityEngine.InputSystem.Controls.AxisControl>("trigger");
+                if (trig == null) continue;
+                float val = trig.ReadValue();
+                if (val <= 0.01f) continue;
+
+                var usages = xrc.usages;
+                for (int u = 0; u < usages.Count; u++)
+                {
+                    if (usages[u] == UnityEngine.InputSystem.CommonUsages.RightHand)
+                    {
+                        throttle = Mathf.Max(throttle, val);
+                        break;
+                    }
+                    if (usages[u] == UnityEngine.InputSystem.CommonUsages.LeftHand)
+                    {
+                        brake = Mathf.Max(brake, val);
+                        break;
+                    }
+                }
+            }
+        }
+#endif
+
+        private static float ApplyTriggerDeadzone(float raw, float deadzone)
+        {
+            if (raw <= deadzone) return 0f;
+            return Mathf.Clamp01((raw - deadzone) / Mathf.Max(0.01f, 1f - deadzone));
         }
 
         private static bool IsPausePressed()
         {
-            if (OVRInput.GetDown(OVRInput.Button.Start)) return true;
+            if (OVRInput.GetDown(OVRInput.RawButton.Start, OVRInput.Controller.Touch) ||
+                OVRInput.GetDown(OVRInput.RawButton.Start, OVRInput.Controller.LTouch))
+                return true;
 #if ENABLE_INPUT_SYSTEM
             var kb = UnityEngine.InputSystem.Keyboard.current;
             if (kb != null && kb.escapeKey.wasPressedThisFrame) return true;
 #endif
             return false;
+        }
+
+        private void CacheDrivingRayInteractors()
+        {
+            var root = transform.root;
+            rigRayInteractors = root.GetComponentsInChildren<RayInteractor>(true);
+            int n = rigRayInteractors != null ? rigRayInteractors.Length : 0;
+            rigRaySelectors = new ControllerSelector[n];
+            rigRayVisuals = new GameObject[n];
+            for (int i = 0; i < n; i++)
+            {
+                var r = rigRayInteractors[i];
+                if (r == null) continue;
+                rigRaySelectors[i] = r.GetComponentInChildren<ControllerSelector>(true);
+                var vis = r.transform.Find("Visuals");
+                if (vis != null) rigRayVisuals[i] = vis.gameObject;
+            }
+        }
+
+        private void SetDrivingRayInteractorsEnabled(bool allowRays)
+        {
+            if (rayInteractorsActive == allowRays) return;
+            rayInteractorsActive = allowRays;
+            if (rigRayInteractors == null) return;
+            for (int i = 0; i < rigRayInteractors.Length; i++)
+            {
+                if (rigRayInteractors[i] != null) rigRayInteractors[i].enabled = allowRays;
+                if (rigRaySelectors[i] != null) rigRaySelectors[i].enabled = allowRays;
+                if (rigRayVisuals[i] != null) rigRayVisuals[i].SetActive(allowRays);
+            }
+        }
+
+        private void CacheControllerGrabRig()
+        {
+            var rig = transform.root.Find("Player/[BuildingBlock] OVRComprehensiveInteractionRig");
+            if (rig == null) return;
+
+            string[] sides = { "ComprehensiveInteractorsLeft", "ComprehensiveInteractorsRight" };
+            for (int i = 0; i < sides.Length; i++)
+            {
+                var sideT = rig.Find(sides[i]);
+                if (sideT == null) continue;
+                ctrlFolderSides[i] = sideT.Find("Interactors/Controller")?.gameObject;
+                ctrlNoHandSides[i] = sideT.Find("Interactors/Controller and No Hand")?.gameObject;
+                ctrlHandSides[i] = sideT.Find("Interactors/Controller and Hand")?.gameObject;
+                ctrlNoHandTrackers[i] = sideT.Find("Interactors/ActiveStatesTrackers/Controller and No Hand")?.GetComponent<ActiveStateTracker>();
+                ctrlHandTrackers[i] = sideT.Find("Interactors/ActiveStatesTrackers/Controller and Hand")?.GetComponent<ActiveStateTracker>();
+
+                // Widen grab sphere slightly for comfortable cockpit wheel/shifter grabbing
+                var grabLocCol = sideT.Find("Interactors/Controller and No Hand/ControllerGrabInteractor/ControllerGrabLocation")?.GetComponent<SphereCollider>();
+                if (grabLocCol != null && grabLocCol.radius < 0.065f)
+                    grabLocCol.radius = 0.065f;
+            }
+        }
+
+        private void SyncControllerGrabRig()
+        {
+            // Keep Grip-button ControllerGrabInteractor active whenever Controllers are tracked, even when
+            // Natural VR hand poses coexist, and keep HandGrabAPI Controller-and-Hand disabled so Triggers
+            // stay strictly dedicated to Accelerate / Brake.
+            for (int i = 0; i < 2; i++)
+            {
+                if (ctrlNoHandTrackers[i] != null && ctrlNoHandTrackers[i].enabled)
+                    ctrlNoHandTrackers[i].enabled = false;
+                if (ctrlHandTrackers[i] != null && ctrlHandTrackers[i].enabled)
+                    ctrlHandTrackers[i].enabled = false;
+                if (ctrlHandSides[i] != null && ctrlHandSides[i].activeSelf)
+                    ctrlHandSides[i].SetActive(false);
+
+                if (ctrlFolderSides[i] != null && ctrlNoHandSides[i] != null)
+                {
+                    bool shouldBeActive = ctrlFolderSides[i].activeSelf;
+                    if (ctrlNoHandSides[i].activeSelf != shouldBeActive)
+                        ctrlNoHandSides[i].SetActive(shouldBeActive);
+                }
+            }
         }
 
         private bool AnyWheelGrounded() =>
@@ -565,6 +788,26 @@ namespace EndlessCarDriving.Vehicle
             carRb.centerOfMass = new Vector3(0f, 0.34f, 0.10f);
             carRb.interpolation = RigidbodyInterpolation.Interpolate;
             carRb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
+            carRb.solverIterations = 8;
+            carRb.solverVelocityIterations = 2;
+        }
+
+        private void ConfigureWheelSubstepsAndTraction()
+        {
+            WheelCollider[] wcs = { wheelFL, wheelFR, wheelRL, wheelRR };
+            for (int i = 0; i < wcs.Length; i++)
+            {
+                var wc = wcs[i];
+                if (wc == null) continue;
+                wc.ConfigureVehicleSubsteps(12f, 8, 4);
+                WheelFrictionCurve fwd = wc.forwardFriction;
+                fwd.extremumSlip = 0.42f;
+                fwd.extremumValue = 1.42f;
+                fwd.asymptoteSlip = 0.95f;
+                fwd.asymptoteValue = 1.28f;
+                fwd.stiffness = 1.85f;
+                wc.forwardFriction = fwd;
+            }
         }
 
         private void CacheInitialTransforms()
@@ -592,8 +835,7 @@ namespace EndlessCarDriving.Vehicle
 
         private static void PulseNitroHaptic()
         {
-            if (OVRInput.IsControllerConnected(OVRInput.Controller.RTouch))
-                OVRInput.SetControllerVibration(0.8f, 0.25f, OVRInput.Controller.RTouch);
+            OVRInput.SetControllerVibration(0.8f, 0.25f, OVRInput.Controller.RTouch);
         }
     }
 }

@@ -21,7 +21,11 @@ namespace EndlessCarDriving.Vehicle
             }
         }
 
-        private void LateUpdate()
+        private void FixedUpdate() => SnapRoad();
+
+        private void LateUpdate() => SnapRoad();
+
+        private void SnapRoad()
         {
             if (targetCar == null || snapStepMeters <= 0.01f) return;
             float snappedZ = Mathf.Floor(targetCar.position.z / snapStepMeters) * snapStepMeters;

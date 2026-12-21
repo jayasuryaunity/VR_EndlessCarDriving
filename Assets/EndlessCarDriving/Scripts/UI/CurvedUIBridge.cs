@@ -26,6 +26,8 @@ namespace EndlessCarDriving.UI
         private bool editRendered;
         private bool hasMetaRayInteractors;
         private float lastMouseActiveTime = -10f;
+        private float nextScheduledRenderTime;
+        private float activeInteractionUntil;
         private Vector2 prevMousePos;
 
         public RenderTexture TargetRT => targetRT;
@@ -48,13 +50,17 @@ namespace EndlessCarDriving.UI
         {
             if (uiCamera == null || targetRT == null) return;
             if (!targetRT.IsCreated()) targetRT.Create();
+            uiCamera.allowHDR = false;
+            uiCamera.allowMSAA = false;
             uiCamera.targetTexture = targetRT;
             uiCamera.Render();
             editRendered = true;
+            nextScheduledRenderTime = Time.unscaledTime + 0.25f;
         }
 
         public void ProcessPointerEvent(PointerEvent evt)
         {
+            activeInteractionUntil = Time.unscaledTime + 0.65f;
             if (!Application.isPlaying || targetRT == null)
             {
                 WhenPointerEventRaised(evt);
@@ -88,6 +94,8 @@ namespace EndlessCarDriving.UI
         private void OnEnable()
         {
             editRendered = false;
+            nextScheduledRenderTime = 0f;
+            activeInteractionUntil = Time.unscaledTime + 0.65f;
         }
 
         private void OnDisable()
@@ -108,8 +116,10 @@ namespace EndlessCarDriving.UI
 
             if (Application.isPlaying)
             {
-                RenderNow();
                 HandleDesktopAndFallbackPointers();
+                bool interactive = Time.unscaledTime <= activeInteractionUntil || (Time.unscaledTime - lastMouseActiveTime) <= 0.4f;
+                if (!editRendered || interactive || Time.unscaledTime >= nextScheduledRenderTime)
+                    RenderNow();
             }
             else if (!editRendered)
             {
@@ -218,7 +228,7 @@ namespace EndlessCarDriving.UI
                 laserLine.endWidth = 0.0015f;
                 laserLine.useWorldSpace = true;
                 var laserMat = new Material(Shader.Find("Sprites/Default"));
-                laserMat.renderQueue = 3012;
+                laserMat.renderQueue = 3055;
                 laserLine.material = laserMat;
                 laserLine.startColor = new Color(0.45f, 0.92f, 1f, 0.75f);
                 laserLine.endColor = new Color(0.75f, 0.98f, 1f, 0.95f);

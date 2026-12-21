@@ -9,7 +9,7 @@ namespace EndlessCarDriving.Vehicle
     /// HandGrabInteractable, TouchHandGrabInteractable) as a custom ITransformer.
     /// Supports 1-hand and 2-hand physical wheel rim rotation around the tilted steering column axis,
     /// hover/grab rim glow & controller haptics, realistic speed-dependent self-centering caster torque,
-    /// and Left Thumbstick / keyboard assist steering when not grabbed.
+    /// and Editor-only keyboard assist steering when not grabbed.
     /// </summary>
     public class VRSteeringWheel : MonoBehaviour, ITransformer
     {
@@ -50,15 +50,26 @@ namespace EndlessCarDriving.Vehicle
         private bool rightGrabbing;
         private bool prevLeftGrabbing;
         private bool prevRightGrabbing;
+        private const int DirectLeftGrabId = -1910001;
+        private const int DirectRightGrabId = -1910002;
+
         private bool hasInitialized;
         private bool latestInputAllowed = true;
         private float hapticClearTime;
         private MaterialPropertyBlock mpb;
+        private bool directLeftGrabbing;
+        private bool directRightGrabbing;
+        private SphereCollider[] cachedRimColliders;
+        private Transform leftControllerGrabLoc;
+        private Transform rightControllerGrabLoc;
+        private bool resolvedGrabLocations;
 
         public float WheelAngleDegrees => currentWheelAngle;
         public float SteerNormalized => Mathf.Clamp(currentWheelAngle / Mathf.Max(1f, maxWheelRotationDeg), -1f, 1f);
         public float RimRadius => rimRadius;
-        public bool IsGrabbed => Application.isPlaying && isdkGrabbable != null && isdkGrabbable.SelectingPointsCount > 0;
+        public bool IsGrabbed => Application.isPlaying && (
+            directLeftGrabbing || directRightGrabbing ||
+            (isdkGrabbable != null && isdkGrabbable.SelectingPointsCount > 0));
         public bool IsLeftHandGrabbing => leftGrabbing;
         public bool IsRightHandGrabbing => rightGrabbing;
         public int GrabCount => Application.isPlaying && isdkGrabbable != null ? isdkGrabbable.SelectingPointsCount : 0;
@@ -244,6 +255,7 @@ namespace EndlessCarDriving.Vehicle
 
         public void UpdateSteering(float forwardSpeedMs, bool inputAllowed, bool leftBlockedByOtherGrab, bool rightBlockedByOtherGrab, float dt)
         {
+            latestInputAllowed = inputAllowed;
             if (!hasInitialized) InitPivot();
 
             if (hapticClearTime > 0f && Time.unscaledTime >= hapticClearTime)
@@ -258,6 +270,7 @@ namespace EndlessCarDriving.Vehicle
             if (!inputAllowed)
             {
                 AutoResolveHandAnchors();
+                ReleaseDirectGrabs();
                 RefreshGrabbingHandsAndHaptics();
                 if (!IsGrabbed)
                     currentWheelAngle = Mathf.MoveTowards(currentWheelAngle, 0f, selfCenterSpeedDeg * dt);
@@ -267,11 +280,12 @@ namespace EndlessCarDriving.Vehicle
             }
 
             AutoResolveHandAnchors();
+            UpdateDirectGripGrab(leftBlockedByOtherGrab, rightBlockedByOtherGrab);
             RefreshGrabbingHandsAndHaptics();
 
             if (!IsGrabbed)
             {
-                float assistInput = ReadThumbstickAndKeyboardSteer();
+                float assistInput = ReadKeyboardSteerOnly();
                 if (Mathf.Abs(assistInput) > 0.04f)
                 {
                     float speedFactor = Mathf.Lerp(1.0f, 0.58f, Mathf.Clamp01(Mathf.Abs(forwardSpeedMs) / 65f));
@@ -329,6 +343,9 @@ namespace EndlessCarDriving.Vehicle
             InspectSelectingInteractors(isdkGrabInteractable, ref lGrab, ref rGrab);
             InspectSelectingInteractors(isdkHandGrabInteractable, ref lGrab, ref rGrab);
             InspectSelectingInteractors(isdkTouchGrabInteractable, ref lGrab, ref rGrab);
+
+            if (directLeftGrabbing) lGrab = true;
+            if (directRightGrabbing) rGrab = true;
 
             if (!lGrab && !rGrab && IsGrabbed && grabbableRef != null && grabbableRef.GrabPoints != null)
             {
@@ -426,18 +443,9 @@ namespace EndlessCarDriving.Vehicle
             }
         }
 
-        private static float ReadThumbstickAndKeyboardSteer()
+        private static float ReadKeyboardSteerOnly()
         {
-            float stick = OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick).x;
-            if (Mathf.Abs(stick) <= 0.05f)
-            {
-                var leftDev = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(UnityEngine.XR.XRNode.LeftHand);
-                if (leftDev.isValid && leftDev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primary2DAxis, out Vector2 xrAxis))
-                    stick = xrAxis.x;
-            }
-            if (Mathf.Abs(stick) > 0.05f) return Mathf.Clamp(stick, -1f, 1f);
-
-#if ENABLE_INPUT_SYSTEM
+#if UNITY_EDITOR && ENABLE_INPUT_SYSTEM
             var kb = UnityEngine.InputSystem.Keyboard.current;
             if (kb != null)
             {
@@ -465,6 +473,217 @@ namespace EndlessCarDriving.Vehicle
                 var t = root.Find("Player/TrackingSpace/[BuildingBlock] Hand Tracking right");
                 if (t != null) rightOvrHand = t.GetComponent<OVRHand>();
             }
+            ResolveControllerGrabLocations(root, ref leftControllerGrabLoc, ref rightControllerGrabLoc, ref resolvedGrabLocations);
+        }
+
+        internal static void ResolveControllerGrabLocations(
+            Transform root,
+            ref Transform leftGrabLoc,
+            ref Transform rightGrabLoc,
+            ref bool resolved)
+        {
+            if (resolved || root == null) return;
+            resolved = true;
+
+            Transform fallbackLeft = null;
+            Transform fallbackRight = null;
+            var all = root.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < all.Length; i++)
+            {
+                Transform t = all[i];
+                if (t == null || t.name != "ControllerGrabLocation") continue;
+
+                bool isLeft = false;
+                bool isRight = false;
+                bool isPreferred = false;
+                Transform cur = t.parent;
+                while (cur != null && cur != root)
+                {
+                    string n = cur.name;
+                    if (n.IndexOf("Left", System.StringComparison.OrdinalIgnoreCase) >= 0) isLeft = true;
+                    if (n.IndexOf("Right", System.StringComparison.OrdinalIgnoreCase) >= 0) isRight = true;
+                    if (n.IndexOf("Controller and No Hand", System.StringComparison.OrdinalIgnoreCase) >= 0) isPreferred = true;
+                    cur = cur.parent;
+                }
+
+                if (isLeft && !isRight)
+                {
+                    if (isPreferred) leftGrabLoc = t;
+                    else if (fallbackLeft == null) fallbackLeft = t;
+                }
+                else if (isRight && !isLeft)
+                {
+                    if (isPreferred) rightGrabLoc = t;
+                    else if (fallbackRight == null) fallbackRight = t;
+                }
+            }
+
+            if (leftGrabLoc == null) leftGrabLoc = fallbackLeft;
+            if (rightGrabLoc == null) rightGrabLoc = fallbackRight;
+        }
+
+        internal static float ReadControllerGripValue(bool isLeft)
+        {
+            float grip = OVRInput.Get(
+                isLeft ? OVRInput.RawAxis1D.LHandTrigger : OVRInput.RawAxis1D.RHandTrigger,
+                OVRInput.Controller.Touch);
+            if (grip < 0.05f)
+            {
+                grip = Mathf.Max(grip, OVRInput.Get(
+                    isLeft ? OVRInput.RawAxis1D.LHandTrigger : OVRInput.RawAxis1D.RHandTrigger,
+                    isLeft ? OVRInput.Controller.LTouch : OVRInput.Controller.RTouch));
+            }
+            if (grip < 0.05f)
+            {
+                var dev = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(
+                    isLeft ? UnityEngine.XR.XRNode.LeftHand : UnityEngine.XR.XRNode.RightHand);
+                if (dev.isValid &&
+                    (dev.characteristics & UnityEngine.XR.InputDeviceCharacteristics.Controller) != 0 &&
+                    (dev.characteristics & UnityEngine.XR.InputDeviceCharacteristics.HandTracking) == 0 &&
+                    dev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.grip, out float xrGrip))
+                {
+                    grip = Mathf.Max(grip, xrGrip);
+                }
+            }
+            return grip;
+        }
+
+        private void UpdateDirectGripGrab(bool leftBlocked, bool rightBlocked)
+        {
+            if (isdkGrabbable == null) return;
+
+            bool isdkLeft = false;
+            bool isdkRight = false;
+            InspectSelectingInteractors(isdkGrabInteractable, ref isdkLeft, ref isdkRight);
+            InspectSelectingInteractors(isdkHandGrabInteractable, ref isdkLeft, ref isdkRight);
+            InspectSelectingInteractors(isdkTouchGrabInteractable, ref isdkLeft, ref isdkRight);
+
+            UpdateDirectSideGrip(
+                true, DirectLeftGrabId, leftHandAnchor, leftControllerGrabLoc,
+                leftBlocked, isdkLeft, ref directLeftGrabbing);
+            UpdateDirectSideGrip(
+                false, DirectRightGrabId, rightHandAnchor, rightControllerGrabLoc,
+                rightBlocked, isdkRight, ref directRightGrabbing);
+        }
+
+        private void UpdateDirectSideGrip(
+            bool isLeft,
+            int pointerId,
+            Transform handAnchor,
+            Transform grabLocation,
+            bool blockedByOtherGrab,
+            bool isdkSelectedThisSide,
+            ref bool directGrabbing)
+        {
+            if (isdkSelectedThisSide || blockedByOtherGrab || handAnchor == null)
+            {
+                if (directGrabbing)
+                {
+                    Pose endPose = handAnchor != null
+                        ? new Pose(handAnchor.position, handAnchor.rotation)
+                        : Pose.identity;
+                    SendDirectPointerRelease(isdkGrabbable, pointerId, endPose);
+                    directGrabbing = false;
+                }
+                return;
+            }
+
+            float grip = ReadControllerGripValue(isLeft);
+            Pose grabPose = new Pose(handAnchor.position, handAnchor.rotation);
+
+            if (directGrabbing)
+            {
+                float distToRim = GetClosestRimDistance(handAnchor.position);
+                if (grabLocation != null)
+                    distToRim = Mathf.Min(distToRim, GetClosestRimDistance(grabLocation.position));
+
+                if (grip < 0.35f || distToRim > 0.78f)
+                {
+                    SendDirectPointerRelease(isdkGrabbable, pointerId, grabPose);
+                    directGrabbing = false;
+                }
+                else
+                {
+                    isdkGrabbable.ProcessPointerEvent(new PointerEvent(pointerId, PointerEventType.Move, grabPose, null));
+                }
+                return;
+            }
+
+            // Healthy ISDK GrabInteractor triggers at ~0.55; fallback engages at >= 0.60 if ISDK did not select.
+            if (grip < 0.60f) return;
+
+            float reachDist = GetClosestRimDistance(handAnchor.position);
+            if (grabLocation != null)
+                reachDist = Mathf.Min(reachDist, GetClosestRimDistance(grabLocation.position));
+
+            if (reachDist <= 0.085f)
+            {
+                SendDirectPointerHoverSelect(isdkGrabbable, pointerId, grabPose);
+                directGrabbing = true;
+            }
+        }
+
+        internal static void SendDirectPointerHoverSelect(Grabbable grabbable, int pointerId, Pose pose)
+        {
+            if (grabbable == null) return;
+            grabbable.ProcessPointerEvent(new PointerEvent(pointerId, PointerEventType.Hover, pose, null));
+            grabbable.ProcessPointerEvent(new PointerEvent(pointerId, PointerEventType.Select, pose, null));
+        }
+
+        internal static void SendDirectPointerRelease(Grabbable grabbable, int pointerId, Pose pose)
+        {
+            if (grabbable == null) return;
+            grabbable.ProcessPointerEvent(new PointerEvent(pointerId, PointerEventType.Unselect, pose, null));
+            grabbable.ProcessPointerEvent(new PointerEvent(pointerId, PointerEventType.Unhover, pose, null));
+        }
+
+        private float GetClosestRimDistance(Vector3 worldPos)
+        {
+            if (cachedRimColliders == null || cachedRimColliders.Length == 0)
+                cachedRimColliders = GetComponents<SphereCollider>();
+
+            float minSurfaceDist = float.MaxValue;
+            if (cachedRimColliders != null)
+            {
+                for (int i = 0; i < cachedRimColliders.Length; i++)
+                {
+                    SphereCollider col = cachedRimColliders[i];
+                    if (col == null || !col.enabled) continue;
+                    Vector3 centerW = col.transform.TransformPoint(col.center);
+                    float scale = Mathf.Max(col.transform.lossyScale.x, Mathf.Max(col.transform.lossyScale.y, col.transform.lossyScale.z));
+                    float surfaceDist = Vector3.Distance(worldPos, centerW) - (col.radius * scale);
+                    if (surfaceDist < minSurfaceDist) minSurfaceDist = surfaceDist;
+                }
+            }
+
+            if (minSurfaceDist < float.MaxValue) return Mathf.Max(0f, minSurfaceDist);
+
+            GetColumnWorldOrientation(out Vector3 wheelPos, out Quaternion colRot);
+            Vector3 local = Quaternion.Inverse(colRot) * (worldPos - wheelPos);
+            float radialErr = Mathf.Abs(new Vector2(local.x, local.y).magnitude - rimRadius);
+            return Mathf.Sqrt(radialErr * radialErr + local.z * local.z);
+        }
+
+        private void ReleaseDirectGrabs()
+        {
+            if (isdkGrabbable == null) return;
+            if (directLeftGrabbing)
+            {
+                Pose p = leftHandAnchor != null ? new Pose(leftHandAnchor.position, leftHandAnchor.rotation) : Pose.identity;
+                SendDirectPointerRelease(isdkGrabbable, DirectLeftGrabId, p);
+                directLeftGrabbing = false;
+            }
+            if (directRightGrabbing)
+            {
+                Pose p = rightHandAnchor != null ? new Pose(rightHandAnchor.position, rightHandAnchor.rotation) : Pose.identity;
+                SendDirectPointerRelease(isdkGrabbable, DirectRightGrabId, p);
+                directRightGrabbing = false;
+            }
+        }
+
+        private void OnDisable()
+        {
+            ReleaseDirectGrabs();
         }
 
         private void AutoResolveISDK()
@@ -484,7 +703,6 @@ namespace EndlessCarDriving.Vehicle
 
         private void PulseHaptic(OVRInput.Controller ctrl, float strength, float duration)
         {
-            if (!OVRInput.IsControllerConnected(ctrl)) return;
             OVRInput.SetControllerVibration(0.4f, strength, ctrl);
             hapticClearTime = Time.unscaledTime + duration;
         }

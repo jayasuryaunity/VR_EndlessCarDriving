@@ -1,5 +1,6 @@
 using EndlessCarDriving.Core;
 using UnityEngine;
+using UnityEngine.Rendering.Universal;
 
 namespace EndlessCarDriving.Vehicle
 {
@@ -16,12 +17,13 @@ namespace EndlessCarDriving.Vehicle
         [SerializeField] private MeshRenderer rightMirrorRenderer;
 
         [Header("Mirror Render Settings")]
-        [SerializeField] private int centerWidth = 512;
-        [SerializeField] private int centerHeight = 160;
-        [SerializeField] private int sideWidth = 320;
-        [SerializeField] private int sideHeight = 256;
-        [SerializeField] private float mirrorFarClip = 260f;
-        [SerializeField] private bool staggerSideMirrors = false;
+        [SerializeField] private int centerWidth = 448;
+        [SerializeField] private int centerHeight = 144;
+        [SerializeField] private int sideWidth = 256;
+        [SerializeField] private int sideHeight = 192;
+        [SerializeField] private float mirrorFarClip = 220f;
+        [SerializeField] private bool staggerSideMirrors = true;
+        [SerializeField] private Shader mirrorShaderAsset;
 
         private static readonly int MirrorTexId = Shader.PropertyToID("_MirrorTex");
         private static readonly int AxisUOSId = Shader.PropertyToID("_AxisUOS");
@@ -47,6 +49,7 @@ namespace EndlessCarDriving.Vehicle
         private Material rightMat;
         private EndlessGameManager gm;
         private bool initialized;
+        private bool initialSnapRendered;
 
         public Camera CenterMirrorCamera => centerCam;
         public Camera LeftMirrorCamera => leftCam;
@@ -92,15 +95,15 @@ namespace EndlessCarDriving.Vehicle
         private void SetupAllMirrors()
         {
             if (initialized) return;
-            Shader mirrorShader = Shader.Find("EndlessCarDriving/URP_VehicleMirror");
+            Shader mirrorShader = mirrorShaderAsset != null ? mirrorShaderAsset : Shader.Find("EndlessCarDriving/URP_VehicleMirror");
             if (mirrorShader == null)
             {
                 Debug.LogWarning("[VehicleRearMirrorSystem] Missing EndlessCarDriving/URP_VehicleMirror shader.");
                 return;
             }
 
-            // Cull HUD UI layer (5) and Ignore Raycast triggers cleanly; keep Default/Water/Road/Traffic
-            int cullingMask = ~(1 << 5);
+            // Cull Layer 5 (UI), Layer 2 (Ignore Raycast), and Layer 6 (PlayerCar 335k-tri chassis/interior)
+            int cullingMask = ~((1 << 5) | (1 << 2) | (1 << 6));
 
             if (centerMirrorRenderer != null)
             {
@@ -184,17 +187,25 @@ namespace EndlessCarDriving.Vehicle
             camGo.transform.localRotation = localRotCarSpace;
 
             cam = camGo.AddComponent<Camera>();
+            cam.cameraType = CameraType.Game;
+            cam.stereoTargetEye = StereoTargetEyeMask.None;
             cam.fieldOfView = fov;
             cam.nearClipPlane = 0.25f;
             cam.farClipPlane = mirrorFarClip;
             cam.cullingMask = cullingMask;
-            cam.allowHDR = true;
+            cam.allowHDR = false;
             cam.allowMSAA = false;
             cam.depth = -5f;
-            cam.stereoTargetEye = StereoTargetEyeMask.None;
-            cam.enabled = !staggerSideMirrors || camName == "MirrorCam_Center";
+            cam.enabled = true;
 
-            rt = new RenderTexture(width, height, 16, RenderTextureFormat.DefaultHDR);
+            var uac = cam.GetComponent<UniversalAdditionalCameraData>();
+            if (uac == null) uac = camGo.AddComponent<UniversalAdditionalCameraData>();
+            uac.renderShadows = false;
+            uac.renderPostProcessing = false;
+            uac.stopNaN = false;
+            uac.antialiasing = AntialiasingMode.None;
+
+            rt = new RenderTexture(width, height, 16, RenderTextureFormat.Default);
             rt.name = $"RT_{camName}";
             rt.filterMode = FilterMode.Bilinear;
             rt.wrapMode = TextureWrapMode.Clamp;
@@ -213,17 +224,54 @@ namespace EndlessCarDriving.Vehicle
             mr.sharedMaterial = mat;
         }
 
-        private void LateUpdate()
+        private int initialSnapFramesRemaining = 2;
+
+        private void Update()
         {
-            if (!staggerSideMirrors) return;
-            if ((Time.frameCount & 1) == 0)
+            if (!initialized) return;
+
+            // Keep mirrors scheduled inside URP's native camera loop instead of manual LateUpdate cam.Render()
+            bool isPlaying = gm != null && gm.CurrentState == GameState.Playing;
+            if (!initialSnapRendered)
             {
-                if (leftCam != null) leftCam.Render();
+                SetMirrorCamerasEnabled(true, true, true);
+                if (initialSnapFramesRemaining > 0)
+                    initialSnapFramesRemaining--;
+                else
+                    initialSnapRendered = true;
+                return;
             }
-            else
+
+            if (!isPlaying)
             {
-                if (rightCam != null) rightCam.Render();
+                // Refresh Menu / GameOver mirrors gently every few frames so rear traffic stays live without idle GPU cost
+                int mod = Time.frameCount & 7;
+                SetMirrorCamerasEnabled(mod == 0, mod == 2, mod == 4);
+                return;
             }
+
+            if (!staggerSideMirrors)
+            {
+                SetMirrorCamerasEnabled(true, true, true);
+                return;
+            }
+
+            bool even = (Time.frameCount & 1) == 0;
+            SetMirrorCamerasEnabled(true, even, !even);
+        }
+
+        private void SetMirrorCamerasEnabled(bool centerOn, bool leftOn, bool rightOn)
+        {
+            if (centerCam != null && centerCam.enabled != centerOn) centerCam.enabled = centerOn;
+            if (leftCam != null && leftCam.enabled != leftOn) leftCam.enabled = leftOn;
+            if (rightCam != null && rightCam.enabled != rightOn) rightCam.enabled = rightOn;
+        }
+
+        public void RenderAllMirrorsOnce()
+        {
+            if (centerCam != null) centerCam.Render();
+            if (leftCam != null) leftCam.Render();
+            if (rightCam != null) rightCam.Render();
         }
 
         private void BindNormalizedMirrorAxes(MeshRenderer mr, Material mat)
@@ -302,7 +350,7 @@ namespace EndlessCarDriving.Vehicle
             }
         }
 
-        public void SetMirrorCrackTextures(Texture2D dataTex, Texture2D normTex)
+        public void SetMirrorCrackTextures(Texture dataTex, Texture normTex)
         {
             Material[] mats = {
                 centerMat, leftMat, rightMat,

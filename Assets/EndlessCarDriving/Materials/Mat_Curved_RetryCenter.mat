@@ -16,7 +16,7 @@ Material:
   m_LightmapFlags: 4
   m_EnableInstancingVariants: 0
   m_DoubleSidedGI: 0
-  m_CustomRenderQueue: -1
+  m_CustomRenderQueue: 3040
   stringTagMap: {}
   disabledShaderPasses: []
   m_LockedProperties: 
@@ -29,7 +29,7 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _AlphaMult: 1
+    - _AlphaMult: 1.343
     - _CornerRadius: 0
     - _FeatherSide: 0
     - _FeatherSize: 0.01

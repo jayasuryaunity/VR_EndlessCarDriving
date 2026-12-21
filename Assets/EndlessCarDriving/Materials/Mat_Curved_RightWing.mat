@@ -16,7 +16,7 @@ Material:
   m_LightmapFlags: 4
   m_EnableInstancingVariants: 0
   m_DoubleSidedGI: 0
-  m_CustomRenderQueue: -1
+  m_CustomRenderQueue: 3040
   stringTagMap: {}
   disabledShaderPasses: []
   m_LockedProperties: 
@@ -35,6 +35,6 @@ Material:
     - _FeatherSize: 0.01
     m_Colors:
     - _EdgeGlowColor: {r: 0.5411765, g: 0.9411765, b: 1, a: 0.69803923}
-    - _GlassTint: {r: 0.03137255, g: 0.10980392, b: 0.1882353, a: 0.3647059}
+    - _GlassTint: {r: 0.025, g: 0.08, b: 0.145, a: 0.68}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

@@ -23,10 +23,12 @@ namespace EndlessCarDriving.Vehicle
 
         private Transform leftHand;
         private Transform rightHand;
+        private VRCarController carController;
+        private VRSteeringWheel steeringWheel;
         private float lastTriggerTime = -10f;
         private bool wasTouching;
 
-        public void Configure(VRGearShifter targetShifter, TriggerAction triggerAction, float radius = 0.045f)
+        public void Configure(VRGearShifter targetShifter, TriggerAction triggerAction, float radius = 0.032f)
         {
             shifter = targetShifter;
             action = triggerAction;
@@ -39,11 +41,21 @@ namespace EndlessCarDriving.Vehicle
             leftHand = root.Find("Player/TrackingSpace/LeftHandAnchor");
             rightHand = root.Find("Player/TrackingSpace/RightHandAnchor");
             if (shifter == null) shifter = root.GetComponentInChildren<VRGearShifter>();
+            carController = root.GetComponentInChildren<VRCarController>();
+            steeringWheel = root.GetComponentInChildren<VRSteeringWheel>();
         }
 
         private void Update()
         {
             if (shifter == null) return;
+
+            // Never let accidental hand proximity toggle Park while driving above walking speed
+            if (action == TriggerAction.TogglePark && carController != null && Mathf.Abs(carController.CurrentSpeedKmh) > 5f)
+            {
+                wasTouching = false;
+                return;
+            }
+
             float rSq = touchRadius * touchRadius;
             bool nearLeft = leftHand != null && (leftHand.position - transform.position).sqrMagnitude <= rSq;
             bool nearRight = rightHand != null && (rightHand.position - transform.position).sqrMagnitude <= rSq;
@@ -51,12 +63,20 @@ namespace EndlessCarDriving.Vehicle
 
             if (touching && !wasTouching && (Time.unscaledTime - lastTriggerTime) >= cooldownSec)
             {
-                // Require deliberate poke (either trigger/pinch pressed or direct proximity tap on button/paddle)
-                bool intent = OVRInput.Get(OVRInput.Button.PrimaryIndexTrigger) ||
-                              OVRInput.Get(OVRInput.Button.SecondaryIndexTrigger) ||
-                              OVRInput.Get(OVRInput.Button.PrimaryHandTrigger) ||
-                              OVRInput.Get(OVRInput.Button.SecondaryHandTrigger) ||
-                              action != TriggerAction.TogglePark;
+                bool triggersPulled =
+                    Mathf.Max(
+                        OVRInput.Get(OVRInput.RawAxis1D.LIndexTrigger, OVRInput.Controller.Touch),
+                        OVRInput.Get(OVRInput.RawAxis1D.LIndexTrigger, OVRInput.Controller.LTouch)) >= 0.25f ||
+                    Mathf.Max(
+                        OVRInput.Get(OVRInput.RawAxis1D.RIndexTrigger, OVRInput.Controller.Touch),
+                        OVRInput.Get(OVRInput.RawAxis1D.RIndexTrigger, OVRInput.Controller.RTouch)) >= 0.25f;
+
+                bool grabbingWheelWithTouchingHand = steeringWheel != null &&
+                    ((nearLeft && steeringWheel.IsLeftHandGrabbing) ||
+                     (nearRight && steeringWheel.IsRightHandGrabbing));
+
+                // Never fire accidental paddle or Park shifts from steering wheel grip or gas/brake triggers
+                bool intent = !triggersPulled && (action == TriggerAction.TogglePark || !grabbingWheelWithTouchingHand);
                 if (intent) ExecuteAction();
             }
             wasTouching = touching;
@@ -67,6 +87,7 @@ namespace EndlessCarDriving.Vehicle
         public void ExecuteAction()
         {
             if (shifter == null || (Time.unscaledTime - lastTriggerTime) < cooldownSec) return;
+            if (action == TriggerAction.TogglePark && carController != null && Mathf.Abs(carController.CurrentSpeedKmh) > 5f) return;
             lastTriggerTime = Time.unscaledTime;
 
             switch (action)

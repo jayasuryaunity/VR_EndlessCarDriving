@@ -11,7 +11,7 @@ Shader "EndlessCarDriving/URP_VROculusRay"
         Tags
         {
             "RenderPipeline" = "UniversalPipeline"
-            "Queue" = "Transparent+12"
+            "Queue" = "Transparent+55"
             "RenderType" = "Transparent"
             "IgnoreProjector" = "True"
         }
@@ -22,7 +22,7 @@ Shader "EndlessCarDriving/URP_VROculusRay"
             Tags { "LightMode" = "UniversalForward" }
             Blend SrcAlpha OneMinusSrcAlpha
             ZWrite Off
-            ZTest LEqual
+            ZTest Always
             Cull Back
 
             HLSLPROGRAM

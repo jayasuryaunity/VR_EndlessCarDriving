@@ -134,17 +134,17 @@ Shader "EndlessCarDriving/URP_VehicleMirror"
 
                 if (prog > 0.002)
                 {
-                    float crack = dat.r * prog;
-                    float dark = dat.g * prog;
+                    float crack = smoothstep(0.08, 0.72, dat.r * prog);
+                    float dark = smoothstep(0.10, 0.68, dat.g * prog);
                     float frost = dat.b * prog;
 
-                    // Per-shard slight luminance shift + dark silver-backing split + specular glint
-                    litMirror *= lerp(1.0h, (half)saturate(0.86 + tNorm.x * 0.25 + tNorm.y * 0.20), (half)prog);
-                    litMirror = lerp(litMirror, half3(0.03h, 0.05h, 0.07h), saturate((half)dark * 0.88h));
+                    // Per-shard slight luminance shift + razor-sharp dark silver-backing split + icy specular glint
+                    litMirror *= lerp(1.0h, (half)saturate(0.88 + tNorm.x * 0.24 + tNorm.y * 0.20), (half)prog);
+                    litMirror = lerp(litMirror, half3(0.015h, 0.03h, 0.04h), saturate((half)dark * 0.94h));
                     Light mainLight = GetMainLight();
-                    float spec = pow(saturate(dot(normalize(n + tNorm * 0.45), normalize(mainLight.direction + v))), 48.0);
-                    litMirror = lerp(litMirror, half3(0.75h, 0.84h, 0.90h) * saturate(0.35h + (half)spec), saturate((half)crack * 0.78h));
-                    litMirror = lerp(litMirror, half3(0.68h, 0.74h, 0.78h), saturate((half)frost * 0.60h));
+                    float spec = pow(saturate(dot(normalize(n + tNorm * 0.55), normalize(mainLight.direction + v))), 64.0);
+                    litMirror = lerp(litMirror, half3(0.86h, 0.96h, 0.98h) * saturate(0.46h + (half)spec * 1.15h), saturate((half)crack * 0.88h));
+                    litMirror = lerp(litMirror, half3(0.78h, 0.88h, 0.90h), saturate((half)frost * 0.72h));
                 }
 
                 return half4(litMirror, 1.0h);

@@ -77,6 +77,8 @@ namespace EndlessCarDriving.Traffic
         private float wheelSpinDeg;
         private float smoothedPitchDeg;
         private float smoothedRollDeg;
+        private float targetPitchDeg;
+        private float targetRollDeg;
         private float prevPlayerRelZ;
         private bool nearMissCheckedThisPass;
         private float collisionGraceUntil;
@@ -149,13 +151,20 @@ namespace EndlessCarDriving.Traffic
             wheelSpinDeg = Random.Range(0f, 360f);
             smoothedPitchDeg = 0f;
             smoothedRollDeg = 0f;
+            targetPitchDeg = 0f;
+            targetRollDeg = 0f;
 
-            transform.SetPositionAndRotation(new Vector3(PosX, 0f, PosZ), Quaternion.identity);
+            Vector3 spawnPos = new Vector3(PosX, 0f, PosZ);
             if (rb != null)
             {
-                rb.position = transform.position;
+                rb.isKinematic = true;
+                rb.interpolation = RigidbodyInterpolation.None;
+                rb.position = spawnPos;
                 rb.rotation = Quaternion.identity;
             }
+            transform.SetPositionAndRotation(spawnPos, Quaternion.identity);
+            if (rb != null)
+                rb.interpolation = RigidbodyInterpolation.Interpolate;
             if (visualBody != null) visualBody.localRotation = Quaternion.identity;
 
             signalRig?.ResetRig(tod);
@@ -178,6 +187,19 @@ namespace EndlessCarDriving.Traffic
         }
 
         public void SetTimeOfDay(TimeOfDayMode tod) => signalRig?.SetTimeOfDay(tod);
+
+        public void ClearHazardAndResetPass()
+        {
+            if (IsStoppedHazard)
+            {
+                IsStoppedHazard = false;
+                stoppedHazardTimer = 0f;
+                desiredCruiseMs = laneSpeedBaseMs;
+                if (LaneState == LaneChangeState.Cruising)
+                    signalRig?.SetTurnSignal(TurnSignalMode.Off);
+            }
+            ResetNearMissTracking();
+        }
 
         public void TriggerStoppedHazard(float durationSeconds)
         {
@@ -295,23 +317,42 @@ namespace EndlessCarDriving.Traffic
             signalRig?.SetBrakeIntensity(brakeLight01);
             signalRig?.TickSignals(dt);
 
-            float pitchTarget = Mathf.Clamp(-desiredAccel * 0.24f, -1.6f, 1.3f);
-            smoothedPitchDeg = Mathf.Lerp(smoothedPitchDeg, pitchTarget, dt * 8f);
-            smoothedRollDeg = Mathf.Lerp(smoothedRollDeg, rollTargetDeg, dt * 7f);
+            targetPitchDeg = Mathf.Clamp(-desiredAccel * 0.24f, -1.6f, 1.3f);
+            targetRollDeg = rollTargetDeg;
 
             Quaternion rootRot = Quaternion.Euler(0f, yawDeg, 0f);
             Vector3 worldPos = new Vector3(PosX, 0f, PosZ);
-            transform.SetPositionAndRotation(worldPos, rootRot);
             if (rb != null && rb.isKinematic)
+            {
+                if (rb.interpolation != RigidbodyInterpolation.Interpolate)
+                    rb.interpolation = RigidbodyInterpolation.Interpolate;
                 rb.MovePosition(worldPos);
+                rb.MoveRotation(rootRot);
+            }
+            else
+            {
+                transform.SetPositionAndRotation(worldPos, rootRot);
+            }
+
+            // 6. Continuous Near-Miss overtake tracking against player
+            EvaluatePlayerNearMiss(gm);
+        }
+
+        private void Update()
+        {
+            if (director == null) return;
+            float dt = Time.deltaTime;
+            if (dt <= 0f) return;
+            var gm = EndlessGameManager.Instance;
+            if (gm != null && gm.CurrentState == GameState.Paused) return;
+
+            smoothedPitchDeg = Mathf.Lerp(smoothedPitchDeg, targetPitchDeg, dt * 8f);
+            smoothedRollDeg = Mathf.Lerp(smoothedRollDeg, targetRollDeg, dt * 7f);
             if (visualBody != null)
                 visualBody.localRotation = Quaternion.Euler(smoothedPitchDeg, 0f, smoothedRollDeg);
 
-            // 6. Spin separated wheels cleanly in place
+            // Spin separated wheels cleanly in render frames for smooth visual motion
             SpinWheels(dt);
-
-            // 7. Continuous Near-Miss overtake tracking against player
-            EvaluatePlayerNearMiss(gm);
         }
 
         private void FindLeadObstacle(int lane, out float bestGap, out float bestSpeed)
