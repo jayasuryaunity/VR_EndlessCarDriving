@@ -212,7 +212,7 @@ namespace EndlessCarDriving.EditorTools
             Material matBarrier = CreateBarrierMaterial();
             Material matGrassTerrain = CreateGrassTerrainMaterial();
             Material matConcreteWalk = CreateSidewalkMaterial();
-            Material matUrbanApron = CreateSolidEnvMaterial($"{MatDir}/Mat_Env_UrbanApron.mat", new Color(0.14f, 0.15f, 0.18f), 0.14f, 0f);
+            Material matUrbanApron = CreateSolidEnvMaterial($"{MatDir}/Mat_Env_UrbanApron.mat", new Color(0.055f, 0.062f, 0.078f), 0.18f, 0f);
             Material matGuardrail = CreateSolidEnvMaterial($"{MatDir}/Mat_Env_SteelGuardrail.mat", new Color(0.66f, 0.69f, 0.74f), 0.56f, 0f);
             Material matPole = CreateSolidEnvMaterial($"{MatDir}/Mat_Env_AluminumPole.mat", new Color(0.58f, 0.62f, 0.68f), 0.60f, 0f);
             Material matLampHead = CreateLampGlowMaterial($"{MatDir}/Mat_Env_StreetLampLED.mat", new Color(1.00f, 0.84f, 0.52f, 1f), new Color(1f, 0.8f, 0.45f, 1f), false);
@@ -243,14 +243,14 @@ namespace EndlessCarDriving.EditorTools
 
             Material[] signMats = CreateGantrySignMaterials();
 
-            // 3. Generate & persist all High-Detail Procedural Mesh assets
-            Mesh[] towerMeshes =
-            {
-                SaveMeshAsset(BuildTowerMesh("Mesh_Env_TowerSetbackGlass", TowerStyle.SetbackGlass, 0.13f), $"{MeshDir}/Mesh_Env_TowerSetbackGlass.asset"),
-                SaveMeshAsset(BuildTowerMesh("Mesh_Env_TowerTwinFin", TowerStyle.TwinFinCorporate, 0.41f), $"{MeshDir}/Mesh_Env_TowerTwinFin.asset"),
-                SaveMeshAsset(BuildTowerMesh("Mesh_Env_TowerCondo", TowerStyle.TerracedCondo, 0.67f), $"{MeshDir}/Mesh_Env_TowerCondo.asset"),
-                SaveMeshAsset(BuildTowerMesh("Mesh_Env_TowerSpire", TowerStyle.SpireSkyscraper, 0.91f), $"{MeshDir}/Mesh_Env_TowerSpire.asset"),
-            };
+            // 3. Build optimized Full-360 Building Archetypes, Procedural Biome Prop Library & Landmarks
+            HorizonCity1Builder.BuildRealCityAssets(
+                out Mesh[] _,
+                out Mesh[] _,
+                out Mesh farSkylineMesh,
+                out Material matRealCityNear,
+                out Material matRealCityFar);
+            Mesh[] buildingArchetypes = HorizonCity1Builder.BuildIndividualBuildingMeshes();
 
             Mesh pineMesh = SaveMeshAsset(BuildRealPineTreeMesh(), $"{MeshDir}/Mesh_Env_RealPineTree.asset");
             Mesh palmMesh = SaveMeshAsset(BuildRealPalmTreeMesh(), $"{MeshDir}/Mesh_Env_RealPalmTree.asset");
@@ -262,9 +262,15 @@ namespace EndlessCarDriving.EditorTools
             Mesh gantryTrussMesh = SaveMeshAsset(BuildGantryTrussMesh(), $"{MeshDir}/Mesh_Env_HighwayGantryTruss.asset");
             Mesh gantrySignMesh = SaveMeshAsset(BuildGantrySignBoardMesh(), $"{MeshDir}/Mesh_Env_HighwayGantrySign.asset");
             Mesh mountainMesh = SaveMeshAsset(BuildSculptedMountainTerrainMesh(), $"{MeshDir}/Mesh_Env_MountainRidge.asset");
-            Mesh farSkylineMesh = SaveMeshAsset(BuildFarBaySkylineMesh(), $"{MeshDir}/Mesh_Env_FarBaySkyline.asset");
+            HorizonBiomeBuilder.UpgradeScenicBackdropMountainRidge(mountainMesh);
             Mesh oceanMesh = SaveMeshAsset(BuildCoastalOceanMesh(), $"{MeshDir}/Mesh_Env_CoastalOcean.asset");
             Mesh terrainVergeMesh = SaveMeshAsset(BuildSculptedRoadsideTerrainMesh(120f), $"{MeshDir}/Mesh_Env_RoadsideTerrain120m.asset");
+
+            Material[] pineMats = { matPineBark, matPineNeedles };
+            Material[] palmMats = { matPalmBark, matPalmFronds };
+            Material[] vergeMats = { matGrassTerrain, matConcreteWalk };
+            var propLib = HorizonBiomeBuilder.BuildProceduralPropLibrary(pineMesh, pineMats, matConcreteWalk);
+            var landmarkLib = HorizonLandmarkBuilder.BuildAllLandmarkAssets(matConcreteWalk);
 
             AssetDatabase.SaveAssets();
 
@@ -272,19 +278,24 @@ namespace EndlessCarDriving.EditorTools
             var scene = EditorSceneManager.OpenScene(ScenePath, OpenSceneMode.Single);
             UpgradeTestProvingGround(matAsphalt, matBarrier);
 
+            GameObject strayCity = GameObject.Find("City1");
+            if (strayCity != null) Object.DestroyImmediate(strayCity);
+
             GameObject oldEnv = GameObject.Find("HorizonEnvironment");
             if (oldEnv != null) Object.DestroyImmediate(oldEnv);
 
             GameObject envRoot = new GameObject("HorizonEnvironment");
             var director = envRoot.AddComponent<HorizonEnvironmentDirector>();
+            var biomeRuntime = envRoot.AddComponent<HorizonProceduralBiomeRuntime>();
 
             GameObject oceanGo = CreateMeshObj("CoastalOceanPlane", envRoot.transform, oceanMesh, matOcean, false);
             oceanGo.transform.position = new Vector3(0f, -2.35f, 0f);
 
             GameObject backdropGo = new GameObject("HorizonBackdropRig");
             backdropGo.transform.SetParent(envRoot.transform, false);
-            CreateMeshObj("DistantMountainRing", backdropGo.transform, mountainMesh, matMountain, false);
-            CreateMeshObj("FarBaySkyline", backdropGo.transform, farSkylineMesh, matFarSkyline, false);
+            CreateMeshObj("DistantMountainRing", backdropGo.transform, mountainMesh, propLib.matMountainTerrain, false);
+            if (farSkylineMesh != null)
+                CreateMeshObj("FarBaySkyline", backdropGo.transform, farSkylineMesh, matRealCityFar, false);
 
             GameObject probeGo = new GameObject("CarEnvironmentReflectionProbe");
             probeGo.transform.SetParent(envRoot.transform, false);
@@ -301,24 +312,94 @@ namespace EndlessCarDriving.EditorTools
             Transform chunksParent = new GameObject("CorridorChunks").transform;
             chunksParent.SetParent(envRoot.transform, false);
 
-            Material[] cityMats = { matCityGlassTeal, matCitySlate, matCityBronze, matCityObsidian };
-            Material[] pineMats = { matPineBark, matPineNeedles };
-            Material[] palmMats = { matPalmBark, matPalmFronds };
-            Material[] vergeMats = { matGrassTerrain, matConcreteWalk };
+            // 12-Chunk Pooled Endless Procedural Loop (42-slot = 5,040m):
+            //   City [40,41,0..13] (1,920m, incl. Suspension Bridge [7..9] & Flyover Interchanges [3,11])
+            //   Mountain [14..26]   (1,560m, incl. Illuminated Mountain Tunnel [19..21])
+            //   Desert [27..39]     (1,560m, dunes, mesas, arches, saguaros, agaves)
+            const int TotalChunks = 12;
+            Transform[] chunkTransforms = new Transform[TotalChunks];
+            GameObject[] cityVisuals = new GameObject[TotalChunks];
+            GameObject[] streetFurnitureVisuals = new GameObject[TotalChunks];
+            MeshFilter[] biomeTerrainFilters = new MeshFilter[TotalChunks];
+            MeshRenderer[] biomeTerrainRenderers = new MeshRenderer[TotalChunks];
+            GameObject[] biomeGutterObjects = new GameObject[TotalChunks];
 
-            Transform[] chunkTransforms = new Transform[10];
-            for (int c = 0; c < 10; c++)
+            for (int c = 0; c < TotalChunks; c++)
             {
-                chunkTransforms[c] = BuildCorridorChunk(
-                    c, chunksParent,
+                chunkTransforms[c] = BuildPooledCorridorChunk(
+                    c, TotalChunks, chunksParent,
                     terrainVergeMesh, vergeMats, matUrbanApron,
                     jerseyMesh, matBarrier,
                     wBeamMesh, matGuardrail,
                     poleMesh, matPole, lampLensMesh, matLampHead,
                     gantryTrussMesh, gantrySignMesh, signMats,
-                    pineMesh, pineMats, palmMesh, palmMats, shrubMesh, matPineNeedles,
-                    towerMeshes, cityMats);
+                    propLib.gutter120mMesh, propLib.matCurbConcrete, propLib.matMountainTerrain,
+                    out cityVisuals[c], out streetFurnitureVisuals[c],
+                    out biomeTerrainFilters[c], out biomeTerrainRenderers[c], out biomeGutterObjects[c]);
             }
+
+            SerializedObject soBio = new SerializedObject(biomeRuntime);
+            soBio.FindProperty("chunkLengthMeters").floatValue = 120f;
+            soBio.FindProperty("cycleSlotCount").intValue = 52;
+
+            // Lock URP renderScale=1.0 for 70+ VR FPS headroom (saves 17.4% fillrate vs 1.1)
+            var urp = GraphicsSettings.currentRenderPipeline as UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset;
+            if (urp != null && Mathf.Abs(urp.renderScale - 1.0f) > 0.01f)
+            {
+                urp.renderScale = 1.0f;
+                EditorUtility.SetDirty(urp);
+            }
+            SetObjArray(soBio.FindProperty("chunkRoots"), chunkTransforms);
+            SetObjArray(soBio.FindProperty("cityChunkVisuals"), cityVisuals);
+            SetObjArray(soBio.FindProperty("streetFurnitureVisuals"), streetFurnitureVisuals);
+            SetObjArray(soBio.FindProperty("biomeTerrainFilters"), biomeTerrainFilters);
+            SetObjArray(soBio.FindProperty("biomeTerrainRenderers"), biomeTerrainRenderers);
+            SetObjArray(soBio.FindProperty("biomeGutterObjects"), biomeGutterObjects);
+
+            soBio.FindProperty("mountainTerrainMaterial").objectReferenceValue = propLib.matMountainTerrain;
+            soBio.FindProperty("desertTerrainMaterial").objectReferenceValue = propLib.matDesertTerrain;
+
+            SetObjArray(soBio.FindProperty("buildingArchetypes"), buildingArchetypes);
+            soBio.FindProperty("buildingMaterial").objectReferenceValue = matRealCityNear;
+            soBio.FindProperty("palmMesh").objectReferenceValue = palmMesh;
+            SetObjArray(soBio.FindProperty("palmMaterials"), palmMats);
+            soBio.FindProperty("pineMesh").objectReferenceValue = pineMesh;
+            SetObjArray(soBio.FindProperty("pineMaterials"), pineMats);
+            soBio.FindProperty("shrubMesh").objectReferenceValue = shrubMesh;
+            soBio.FindProperty("shrubMaterial").objectReferenceValue = matPineNeedles;
+
+            SetObjArray(soBio.FindProperty("firTreeMeshes"), propLib.firTreeMeshes);
+            SetObjArray(soBio.FindProperty("firTreeMaterials"), propLib.firTreeMats);
+            SetObjArray(soBio.FindProperty("bushMeshes"), propLib.bushMeshes);
+            soBio.FindProperty("cityDeciduousTreeMesh").objectReferenceValue = propLib.cityDeciduousTreeMesh;
+            SetObjArray(soBio.FindProperty("cityDeciduousTreeMaterials"), propLib.cityDeciduousTreeMats);
+            SetObjArray(soBio.FindProperty("tree1Meshes"), propLib.tree1Meshes);
+            SetObjArray(soBio.FindProperty("tree1Materials"), propLib.tree1Mats);
+            soBio.FindProperty("tree4Mesh").objectReferenceValue = propLib.tree4Mesh;
+            SetObjArray(soBio.FindProperty("tree4Materials"), propLib.tree4Mats);
+
+            SetObjArray(soBio.FindProperty("boulderMeshes"), propLib.boulderMeshes);
+            SetObjArray(soBio.FindProperty("mesaMeshes"), propLib.mesaMeshes);
+            soBio.FindProperty("sandstoneArchMesh").objectReferenceValue = propLib.sandstoneArchMesh;
+            SetObjArray(soBio.FindProperty("saguaroMeshes"), propLib.saguaroMeshes);
+            soBio.FindProperty("agaveMesh").objectReferenceValue = propLib.agaveMesh;
+            soBio.FindProperty("desertFloraMaterial").objectReferenceValue = propLib.matDesertFlora;
+
+            soBio.FindProperty("concreteStructMaterial").objectReferenceValue = landmarkLib.matConcreteStruct;
+            soBio.FindProperty("bridgeSteelMaterial").objectReferenceValue = landmarkLib.matSteelRedOrange;
+            soBio.FindProperty("tunnelOrangeStripeMaterial").objectReferenceValue = landmarkLib.matOrangeStripe;
+            soBio.FindProperty("tunnelAmberLEDMaterial").objectReferenceValue = landmarkLib.matAmberLED;
+            soBio.FindProperty("tunnelCyanLEDMaterial").objectReferenceValue = landmarkLib.matCyanLED;
+            soBio.FindProperty("tunnelExitLEDMaterial").objectReferenceValue = landmarkLib.matGreenExitLED;
+            soBio.FindProperty("bridgeDeckApronMesh").objectReferenceValue = landmarkLib.bridgeDeckApronMesh;
+            soBio.FindProperty("bridgeTowerMesh").objectReferenceValue = landmarkLib.bridgeTowerMesh;
+            soBio.FindProperty("bridgeCableEntryMesh").objectReferenceValue = landmarkLib.bridgeCableEntryMesh;
+            soBio.FindProperty("bridgeCableCenterMesh").objectReferenceValue = landmarkLib.bridgeCableCenterMesh;
+            soBio.FindProperty("bridgeCableExitMesh").objectReferenceValue = landmarkLib.bridgeCableExitMesh;
+            soBio.FindProperty("tunnelSegmentMesh").objectReferenceValue = landmarkLib.tunnelSegmentMesh;
+            soBio.FindProperty("tunnelPortalMesh").objectReferenceValue = landmarkLib.tunnelPortalMesh;
+            soBio.FindProperty("flyoverInterchangeMesh").objectReferenceValue = landmarkLib.flyoverInterchangeMesh;
+            soBio.ApplyModifiedPropertiesWithoutUndo();
 
             var playerCar = Object.FindAnyObjectByType<VRCarController>();
             Light sun = FindMainDirectionalLight();
@@ -327,6 +408,7 @@ namespace EndlessCarDriving.EditorTools
             soDir.FindProperty("sunLight").objectReferenceValue = sun;
             soDir.FindProperty("dynamicSkyboxMaterial").objectReferenceValue = matSkybox;
             soDir.FindProperty("carReflectionProbe").objectReferenceValue = probe;
+            soDir.FindProperty("proceduralBiomeRuntime").objectReferenceValue = biomeRuntime;
             soDir.FindProperty("chunkLengthMeters").floatValue = 120f;
             soDir.FindProperty("behindChunkOffset").intValue = 2;
             soDir.FindProperty("oceanPlaneTransform").objectReferenceValue = oceanGo.transform;
@@ -349,33 +431,32 @@ namespace EndlessCarDriving.EditorTools
             Debug.Log("[HorizonEnvironmentBuilder] Built High-Detail Photorealistic Coastal Highway Environment!");
         }
 
-        private static Transform BuildCorridorChunk(
-            int chunkIdx, Transform parent,
+        private static void SetObjArray<T>(SerializedProperty prop, T[] items) where T : Object
+        {
+            prop.arraySize = items != null ? items.Length : 0;
+            if (items == null) return;
+            for (int i = 0; i < items.Length; i++)
+                prop.GetArrayElementAtIndex(i).objectReferenceValue = items[i];
+        }
+
+        private static Transform BuildPooledCorridorChunk(
+            int chunkIdx, int totalChunks, Transform parent,
             Mesh terrainVergeMesh, Material[] vergeMats, Material matUrbanApron,
             Mesh jerseyMesh, Material matBarrier,
             Mesh wBeamMesh, Material matGuardrail,
             Mesh poleMesh, Material matPole, Mesh lampLensMesh, Material matLampHead,
             Mesh gantryTrussMesh, Mesh gantrySignMesh, Material[] signMats,
-            Mesh pineMesh, Material[] pineMats, Mesh palmMesh, Material[] palmMats, Mesh shrubMesh, Material matShrub,
-            Mesh[] towerMeshes, Material[] cityMats)
+            Mesh gutter120mMesh, Material matCurbConcrete, Material defaultTerrainMat,
+            out GameObject cityVisualsGo, out GameObject streetFurnitureGo,
+            out MeshFilter terrainMf, out MeshRenderer terrainMr, out GameObject gutterGo)
         {
             GameObject chunkGo = new GameObject($"HighwayChunk_{chunkIdx:00}");
             chunkGo.transform.SetParent(parent, false);
-            chunkGo.transform.position = new Vector3(0f, 0f, (chunkIdx - 2) * 120f);
+            int initSlot = (chunkIdx >= totalChunks - 2) ? (chunkIdx - totalChunks) : chunkIdx;
+            chunkGo.transform.position = new Vector3(0f, 0f, initSlot * 120f);
             Transform root = chunkGo.transform;
 
-            // 1. Undulating grass berms + concrete curbs/promenade + seawall (submesh 0=Grass, 1=Concrete)
-            CreateMultiMatMeshObj("RoadsideTerrainAndWalks", root, terrainVergeMesh, vergeMats, false);
-
-            var leftSlab = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            leftSlab.name = "UrbanDistrictBaseSlab";
-            Object.DestroyImmediate(leftSlab.GetComponent<Collider>());
-            leftSlab.transform.SetParent(root, false);
-            leftSlab.transform.localPosition = new Vector3(-115f, -0.32f, 60f);
-            leftSlab.transform.localScale = new Vector3(172f, 0.36f, 120f);
-            leftSlab.GetComponent<MeshRenderer>().sharedMaterial = matUrbanApron;
-
-            // 2. Contoured New Jersey Concrete Parapet + Galvanized W-Beam Guardrails (collider stays on TestProvingGround)
+            // Always-active highway safety parapets & W-beam guardrails
             var jbL = CreateMeshObj("ContouredJerseyBarrier_L", root, jerseyMesh, matBarrier, false);
             jbL.transform.localPosition = new Vector3(-12.22f, 0f, 0f);
             var jbR = CreateMeshObj("ContouredJerseyBarrier_R", root, jerseyMesh, matBarrier, false);
@@ -388,7 +469,90 @@ namespace EndlessCarDriving.EditorTools
             railR.transform.localPosition = new Vector3(12.02f, 0.94f, 120f);
             railR.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
 
-            // 3. Smooth 14-sided Cobra-Head Streetlights every 40m (zero bulky cones)
+            // Streetlights & Overhead Gantries (hidden inside mountain tunnel slots)
+            streetFurnitureGo = new GameObject("StreetFurniture");
+            streetFurnitureGo.transform.SetParent(root, false);
+            for (int p = 0; p < 3; p++)
+            {
+                float pz = 20f + p * 40f;
+                CreateStreetlight($"Streetlamp_L_{p}", streetFurnitureGo.transform, new Vector3(-12.75f, 0f, pz), Quaternion.identity,
+                    poleMesh, matPole, lampLensMesh, matLampHead);
+                CreateStreetlight($"Streetlamp_R_{p}", streetFurnitureGo.transform, new Vector3(12.75f, 0f, pz), Quaternion.Euler(0f, 180f, 0f),
+                    poleMesh, matPole, lampLensMesh, matLampHead);
+            }
+            if (chunkIdx % 3 == 0)
+            {
+                int signBaseIdx = (chunkIdx / 3) % 4;
+                GameObject gantry = CreateMeshObj("OverheadHighwayGantry", streetFurnitureGo.transform, gantryTrussMesh, matGuardrail, false);
+                gantry.transform.localPosition = new Vector3(0f, 0f, 82f);
+
+                GameObject signL = CreateMeshObj("GantrySign_Left", gantry.transform, gantrySignMesh, signMats[signBaseIdx], false);
+                signL.transform.localPosition = new Vector3(-5.15f, 7.62f, -0.45f);
+                signL.transform.localScale = new Vector3(7.6f, 2.75f, 1f);
+
+                GameObject signR = CreateMeshObj("GantrySign_Right", gantry.transform, gantrySignMesh, signMats[(signBaseIdx + 1) % 4], false);
+                signR.transform.localPosition = new Vector3(5.15f, 7.62f, -0.45f);
+                signR.transform.localScale = new Vector3(7.6f, 2.75f, 1f);
+            }
+
+            // City Ground Apron & Roadside Verge (hidden on Suspension Bridge, Mountain, Desert)
+            cityVisualsGo = new GameObject("CityVisuals");
+            cityVisualsGo.transform.SetParent(root, false);
+            CreateMultiMatMeshObj("RoadsideTerrainAndWalks", cityVisualsGo.transform, terrainVergeMesh, vergeMats, false);
+
+            var leftSlab = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            leftSlab.name = "UrbanDistrictBaseSlab";
+            Object.DestroyImmediate(leftSlab.GetComponent<Collider>());
+            leftSlab.transform.SetParent(cityVisualsGo.transform, false);
+            leftSlab.transform.localPosition = new Vector3(-126f, -0.34f, 60f);
+            leftSlab.transform.localScale = new Vector3(196f, 0.36f, 120f);
+            leftSlab.GetComponent<MeshRenderer>().sharedMaterial = matUrbanApron;
+
+            // Runtime Procedural Biome Terrain Mesh + Curbs (active in Mountain & Desert)
+            GameObject terrGo = new GameObject("BiomeProceduralTerrain");
+            terrGo.transform.SetParent(root, false);
+            terrainMf = terrGo.AddComponent<MeshFilter>();
+            terrainMr = terrGo.AddComponent<MeshRenderer>();
+            terrainMr.sharedMaterial = defaultTerrainMat;
+            terrainMr.shadowCastingMode = ShadowCastingMode.Off;
+            terrGo.SetActive(false);
+
+            gutterGo = CreateMeshObj("BiomeGutter120m", root, gutter120mMesh, matCurbConcrete, false);
+            gutterGo.SetActive(false);
+
+            return root;
+        }
+
+        private static Transform BuildCorridorChunk(
+            int chunkIdx, int totalChunks, Transform parent,
+            Mesh terrainVergeMesh, Material[] vergeMats, Material matUrbanApron,
+            Mesh jerseyMesh, Material matBarrier,
+            Mesh wBeamMesh, Material matGuardrail,
+            Mesh poleMesh, Material matPole, Mesh lampLensMesh, Material matLampHead,
+            Mesh gantryTrussMesh, Mesh gantrySignMesh, Material[] signMats,
+            Mesh pineMesh, Material[] pineMats, Mesh palmMesh, Material[] palmMats, Mesh shrubMesh, Material matShrub,
+            Mesh[] realCityStrips, Mesh[] realBayfrontClusters, Material matRealCity,
+            HorizonBiomeBuilder.BiomeAssetsBundle biomeBundle)
+        {
+            GameObject chunkGo = new GameObject($"HighwayChunk_{chunkIdx:00}");
+            chunkGo.transform.SetParent(parent, false);
+            int initSlot = (chunkIdx >= totalChunks - 2) ? (chunkIdx - totalChunks) : chunkIdx;
+            chunkGo.transform.position = new Vector3(0f, 0f, initSlot * 120f);
+            Transform root = chunkGo.transform;
+
+            // Shared Highway Safety Parapet, Guardrails, Lighting & Gantries across all biomes
+            var jbL = CreateMeshObj("ContouredJerseyBarrier_L", root, jerseyMesh, matBarrier, false);
+            jbL.transform.localPosition = new Vector3(-12.22f, 0f, 0f);
+            var jbR = CreateMeshObj("ContouredJerseyBarrier_R", root, jerseyMesh, matBarrier, false);
+            jbR.transform.localPosition = new Vector3(12.22f, 0f, 120f);
+            jbR.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+
+            var railL = CreateMeshObj("WBeamGuardrail_L", root, wBeamMesh, matGuardrail, false);
+            railL.transform.localPosition = new Vector3(-12.02f, 0.94f, 0f);
+            var railR = CreateMeshObj("WBeamGuardrail_R", root, wBeamMesh, matGuardrail, false);
+            railR.transform.localPosition = new Vector3(12.02f, 0.94f, 120f);
+            railR.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
+
             for (int p = 0; p < 3; p++)
             {
                 float pz = 20f + p * 40f;
@@ -398,10 +562,9 @@ namespace EndlessCarDriving.EditorTools
                     poleMesh, matPole, lampLensMesh, matLampHead);
             }
 
-            // 4. Overhead Tubular Steel Truss Gantry every 240m
-            if (chunkIdx % 2 == 0)
+            if (chunkIdx % 3 == 0)
             {
-                int signBaseIdx = (chunkIdx / 2) % 4;
+                int signBaseIdx = (chunkIdx / 3) % 4;
                 GameObject gantry = CreateMeshObj("OverheadHighwayGantry", root, gantryTrussMesh, matGuardrail, false);
                 gantry.transform.localPosition = new Vector3(0f, 0f, 82f);
 
@@ -414,7 +577,41 @@ namespace EndlessCarDriving.EditorTools
                 signR.transform.localScale = new Vector3(7.6f, 2.75f, 1f);
             }
 
-            // 5. High-Detail Botanical Pines, Coastal Palms & Sculpted Verge Shrubs
+            // Route biome zone geometry per chunk slot:
+            bool isMountain = chunkIdx >= 3 && chunkIdx <= 7;
+            bool isDesert   = chunkIdx >= 8 && chunkIdx <= 12;
+
+            if (isMountain && biomeBundle != null)
+            {
+                int roleIdx = chunkIdx == 3 ? 0 : chunkIdx == 7 ? 3 : (chunkIdx % 2 == 0 ? 1 : 2);
+                Material[] mtnTerrMats = { biomeBundle.matMountainTerrain, biomeBundle.matCurbConcrete };
+                CreateMultiMatMeshObj($"MountainCliffTerrain_{chunkIdx}", root, biomeBundle.mountainTerrainMeshes[roleIdx], mtnTerrMats, false);
+                CreateMeshObj($"MountainGraniteBoulders_{chunkIdx}", root, biomeBundle.mountainRockMeshes[roleIdx], biomeBundle.matMountainTerrain, false);
+                CreateMultiMatMeshObj($"MountainPineForest_{chunkIdx}", root, biomeBundle.mountainForestMeshes[roleIdx], biomeBundle.pineMats, false);
+                return root;
+            }
+
+            if (isDesert && biomeBundle != null)
+            {
+                int roleIdx = chunkIdx == 8 ? 0 : chunkIdx == 12 ? 3 : (chunkIdx % 2 == 0 ? 2 : 1);
+                Material[] desTerrMats = { biomeBundle.matDesertTerrain, biomeBundle.matCurbConcrete };
+                CreateMultiMatMeshObj($"DesertDuneTerrain_{chunkIdx}", root, biomeBundle.desertTerrainMeshes[roleIdx], desTerrMats, false);
+                CreateMeshObj($"DesertRedRockMesas_{chunkIdx}", root, biomeBundle.desertMesaMeshes[roleIdx], biomeBundle.matDesertTerrain, false);
+                CreateMeshObj($"DesertSaguaroFlora_{chunkIdx}", root, biomeBundle.desertFloraMeshes[roleIdx], biomeBundle.matDesertFlora, false);
+                return root;
+            }
+
+            // CITY ZONE ([13, 14, 0, 1, 2]): Full 360-degree modern skyscrapers, urban avenue grid & coastal harbor
+            CreateMultiMatMeshObj("RoadsideTerrainAndWalks", root, terrainVergeMesh, vergeMats, false);
+
+            var leftSlab = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            leftSlab.name = "UrbanDistrictBaseSlab";
+            Object.DestroyImmediate(leftSlab.GetComponent<Collider>());
+            leftSlab.transform.SetParent(root, false);
+            leftSlab.transform.localPosition = new Vector3(-126f, -0.34f, 60f);
+            leftSlab.transform.localScale = new Vector3(196f, 0.36f, 120f);
+            leftSlab.GetComponent<MeshRenderer>().sharedMaterial = matUrbanApron;
+
             System.Random rng = new System.Random(1900 + chunkIdx * 97);
             for (int t = 0; t < 11; t++)
             {
@@ -451,54 +648,14 @@ namespace EndlessCarDriving.EditorTools
                 }
             }
 
-            // 6. Left Urban Skyline: Real-Life Textured Architectural Skyscrapers (3 Depth Tiers)
-            float[] frontZ = { 16f, 46f, 76f, 104f };
-            for (int b = 0; b < frontZ.Length; b++)
+            if (realCityStrips != null && realCityStrips.Length > 0 && matRealCity != null)
             {
-                int styleIdx = (chunkIdx + b) % towerMeshes.Length;
-                int matIdx = (chunkIdx * 3 + b) % cityMats.Length;
-                float xPos = -42f - (float)rng.NextDouble() * 14f;
-                float xzScale = Mathf.Lerp(0.85f, 1.15f, (float)rng.NextDouble());
-                float yScale = Mathf.Lerp(0.60f, 1.12f, (float)rng.NextDouble());
-
-                GameObject bldg = CreateMeshObj($"CityFront_{b}", root, towerMeshes[styleIdx], cityMats[matIdx], false);
-                bldg.transform.localPosition = new Vector3(xPos, -0.18f, frontZ[b]);
-                bldg.transform.localRotation = Quaternion.Euler(0f, (b % 2) * 90f, 0f);
-                bldg.transform.localScale = new Vector3(xzScale, yScale, xzScale);
+                Mesh stripMesh = realCityStrips[chunkIdx % realCityStrips.Length];
+                if (stripMesh != null)
+                    CreateMeshObj("RealCityDistrict_L", root, stripMesh, matRealCity, false);
             }
 
-            float[] midZ = { 22f, 62f, 98f };
-            for (int b = 0; b < midZ.Length; b++)
-            {
-                int styleIdx = (chunkIdx * 2 + b + 1) % towerMeshes.Length;
-                int matIdx = (chunkIdx + b * 2 + 1) % cityMats.Length;
-                float xPos = -78f - (float)rng.NextDouble() * 22f;
-                float xzScale = Mathf.Lerp(1.05f, 1.48f, (float)rng.NextDouble());
-                float yScale = Mathf.Lerp(0.98f, 1.65f, (float)rng.NextDouble());
-
-                GameObject bldg = CreateMeshObj($"CityMid_{b}", root, towerMeshes[styleIdx], cityMats[matIdx], false);
-                bldg.transform.localPosition = new Vector3(xPos, -0.18f, midZ[b]);
-                bldg.transform.localRotation = Quaternion.Euler(0f, (b % 4) * 90f, 0f);
-                bldg.transform.localScale = new Vector3(xzScale, yScale, xzScale);
-            }
-
-            float[] backZ = { 34f, 88f };
-            for (int b = 0; b < backZ.Length; b++)
-            {
-                int styleIdx = b == 0 ? 3 : 1;
-                int matIdx = (chunkIdx + b + 2) % cityMats.Length;
-                float xPos = -128f - (float)rng.NextDouble() * 26f;
-                float xzScale = Mathf.Lerp(1.25f, 1.72f, (float)rng.NextDouble());
-                float yScale = Mathf.Lerp(1.35f, 2.02f, (float)rng.NextDouble());
-
-                GameObject bldg = CreateMeshObj($"CitySkyline_{b}", root, towerMeshes[styleIdx], cityMats[matIdx], false);
-                bldg.transform.localPosition = new Vector3(xPos, -0.18f, backZ[b]);
-                bldg.transform.localRotation = Quaternion.Euler(0f, ((chunkIdx + b) % 4) * 90f, 0f);
-                bldg.transform.localScale = new Vector3(xzScale, yScale, xzScale);
-            }
-
-            // 7. Connected Coastal Marina Peninsula on every 4th chunk (open panoramic ocean elsewhere)
-            if (chunkIdx % 4 == 2)
+            if (chunkIdx == 0 || chunkIdx == 1 || chunkIdx == 14)
             {
                 var pier = GameObject.CreatePrimitive(PrimitiveType.Cube);
                 pier.name = "MarinaWaterfrontPlaza";
@@ -508,19 +665,11 @@ namespace EndlessCarDriving.EditorTools
                 pier.transform.localScale = new Vector3(44f, 2.55f, 92f);
                 pier.GetComponent<MeshRenderer>().sharedMaterial = vergeMats[1];
 
-                for (int r = 0; r < 2; r++)
+                if (realBayfrontClusters != null && realBayfrontClusters.Length > 0 && matRealCity != null)
                 {
-                    float rz = r == 0 ? 38f : 82f;
-                    int styleIdx = r == 0 ? 2 : 0;
-                    int matIdx = (chunkIdx + r) % cityMats.Length;
-                    float xPos = 49f + (float)rng.NextDouble() * 10f;
-                    float xzScale = Mathf.Lerp(0.82f, 1.05f, (float)rng.NextDouble());
-                    float yScale = Mathf.Lerp(0.45f, 0.68f, (float)rng.NextDouble());
-
-                    GameObject bldg = CreateMeshObj($"BayfrontTower_{r}", root, towerMeshes[styleIdx], cityMats[matIdx], false);
-                    bldg.transform.localPosition = new Vector3(xPos, -0.12f, rz);
-                    bldg.transform.localRotation = Quaternion.Euler(0f, 180f, 0f);
-                    bldg.transform.localScale = new Vector3(xzScale, yScale, xzScale);
+                    Mesh bayMesh = realBayfrontClusters[chunkIdx % realBayfrontClusters.Length];
+                    if (bayMesh != null)
+                        CreateMeshObj("RealBayfrontTowers_R", root, bayMesh, matRealCity, false);
                 }
             }
 
@@ -1175,6 +1324,8 @@ namespace EndlessCarDriving.EditorTools
         {
             Material mat = CreateOrUpdateMat($"{MatDir}/Mat_HorizonSkybox_Dynamic.mat", "EndlessCarDriving/URP_HorizonSkybox");
             mat.SetTexture("_CloudTex", AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/T_RealClouds_Equirect.png"));
+            Texture2D nightTex = AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/T_NightMilkyWay_Equirect.png");
+            if (nightTex != null) mat.SetTexture("_NightSkyTex", nightTex);
             mat.SetFloat("_CloudSpeed", 0.0032f);
             mat.SetFloat("_CloudSoftness", 0.24f);
             EditorUtility.SetDirty(mat);

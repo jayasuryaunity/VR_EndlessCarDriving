@@ -52,8 +52,11 @@ namespace EndlessCarDriving.Core
         private const string XpKey = "EndlessVR_PlayerXP";
         private const string CreditsKey = "EndlessVR_Credits";
         private const string QuestOvertakesKey = "EndlessVR_QuestOvertakes";
+        private const string QuestOvertakeDoneKey = "EndlessVR_QuestOvertakeDone";
         private const string QuestDistDoneKey = "EndlessVR_QuestDistDone";
         private const string QuestDistMetersKey = "EndlessVR_QuestDistMeters";
+        private const string QuestDateKey = "EndlessVR_QuestDate";
+        private const string ProfileSchemaKey = "EndlessVR_ProfileSchemaV2";
         private const string TimeOfDayKey = "EndlessVR_TimeOfDay";
         private const string TrafficKey = "EndlessVR_Traffic";
         private const string TuneKey = "EndlessVR_TunePreset";
@@ -84,6 +87,8 @@ namespace EndlessCarDriving.Core
         [SerializeField] private int nearMissCombo;
         [SerializeField] private int runNearMissCount;
         [SerializeField] private float peakNearMissMultiplier = 1f;
+        [SerializeField] private float runElapsedSeconds;
+        [SerializeField] private float currentSpeedKmh;
         [SerializeField] private float modeTimeRemaining = 60f;
         [SerializeField] private float highScore;
         [SerializeField] private float bestDistanceKm;
@@ -92,9 +97,10 @@ namespace EndlessCarDriving.Core
         [SerializeField] private bool wasNewHighScoreThisRun;
 
         [Header("Progression & Quests")]
-        [SerializeField] private int totalXp = 13700;
+        [SerializeField] private int totalXp = 0;
         [SerializeField] private int totalCredits = 0;
         [SerializeField] private int questOvertakes = 0;
+        [SerializeField] private bool questOvertakeCompleted;
         [SerializeField] private float questDistanceMeters = 0f;
         [SerializeField] private bool questDistanceCompleted;
 
@@ -112,6 +118,8 @@ namespace EndlessCarDriving.Core
         public int NearMissCombo => nearMissCombo;
         public int RunNearMissCount => runNearMissCount;
         public float PeakNearMissMultiplier => peakNearMissMultiplier;
+        public float RunElapsedSeconds => runElapsedSeconds;
+        public float CurrentSpeedKmh => currentSpeedKmh;
         public float ModeTimeRemaining => modeTimeRemaining;
         public float HighScore => highScore;
         public float BestDistanceKm => bestDistanceKm;
@@ -126,8 +134,9 @@ namespace EndlessCarDriving.Core
         public float LevelProgress01 => Mathf.Clamp01((totalXp % XpPerLevel) / (float)XpPerLevel);
         public int XpSegmentsFilled => Mathf.Clamp((totalXp % XpPerLevel) / (XpPerLevel / 10), 0, 10);
         public int QuestOvertakes => questOvertakes;
+        public bool QuestOvertakeCompleted => questOvertakeCompleted || questOvertakes >= OvertakeQuestTarget;
         public float QuestDistanceMeters => questDistanceMeters;
-        public bool QuestDistanceCompleted => questDistanceCompleted || (questDistanceMeters >= DistanceQuestTargetMeters) || (distanceKm * 1000f >= DistanceQuestTargetMeters);
+        public bool QuestDistanceCompleted => questDistanceCompleted || (questDistanceMeters >= DistanceQuestTargetMeters);
 
         public int SpeedStatLevel => tunePreset == DriveTunePreset.Comfort ? 4 : (tunePreset == DriveTunePreset.SportPlus ? 5 : 6);
         public int AccelStatLevel => tunePreset == DriveTunePreset.Comfort ? 4 : (tunePreset == DriveTunePreset.SportPlus ? 4 : 6);
@@ -171,11 +180,20 @@ namespace EndlessCarDriving.Core
 
             highScore = PlayerPrefs.GetFloat(HighScoreKey, 0f);
             bestDistanceKm = PlayerPrefs.GetFloat(BestDistKey, 0f);
-            totalXp = PlayerPrefs.GetInt(XpKey, 13700);
-            totalCredits = PlayerPrefs.GetInt(CreditsKey, 0);
-            questOvertakes = PlayerPrefs.GetInt(QuestOvertakesKey, 0);
-            questDistanceMeters = PlayerPrefs.GetFloat(QuestDistMetersKey, 0f);
-            questDistanceCompleted = PlayerPrefs.GetInt(QuestDistDoneKey, 0) == 1 || questDistanceMeters >= DistanceQuestTargetMeters;
+            totalXp = Mathf.Max(0, PlayerPrefs.GetInt(XpKey, 0));
+            if (PlayerPrefs.GetInt(ProfileSchemaKey, 0) == 0)
+            {
+                // Migrate legacy builds that pre-seeded dummy 13,700 XP (Level 14 mockup value)
+                if (totalXp >= 13700)
+                {
+                    totalXp = Mathf.Max(0, totalXp - 13700);
+                    PlayerPrefs.SetInt(XpKey, totalXp);
+                }
+                PlayerPrefs.SetInt(ProfileSchemaKey, 1);
+                PlayerPrefs.Save();
+            }
+            totalCredits = Mathf.Max(0, PlayerPrefs.GetInt(CreditsKey, 0));
+            EnsureTodayDailyQuests(saveNow: false);
 
             timeOfDay = (TimeOfDayMode)Mathf.Clamp(PlayerPrefs.GetInt(TimeOfDayKey, (int)TimeOfDayMode.Sunset), 0, 2);
             trafficDensity = (TrafficDensityMode)Mathf.Clamp(PlayerPrefs.GetInt(TrafficKey, (int)TrafficDensityMode.Normal), 0, 2);
@@ -203,6 +221,7 @@ namespace EndlessCarDriving.Core
         private void Update()
         {
             if (currentState != GameState.Playing) return;
+            runElapsedSeconds += Time.deltaTime;
 
             if (gameMode == DriveGameMode.TimeAttack)
             {
@@ -217,12 +236,15 @@ namespace EndlessCarDriving.Core
 
         public void StartDrive()
         {
+            EnsureTodayDailyQuests(saveNow: true);
             score = 0f;
             distanceKm = 0f;
             topSpeedKmh = 0f;
             nearMissCombo = 0;
             runNearMissCount = 0;
             peakNearMissMultiplier = 1.0f;
+            runElapsedSeconds = 0f;
+            currentSpeedKmh = 0f;
             lastRunXpEarned = 0;
             lastRunCreditsEarned = 0;
             wasNewHighScoreThisRun = false;
@@ -268,16 +290,24 @@ namespace EndlessCarDriving.Core
                 PlayerPrefs.SetFloat(BestDistKey, bestDistanceKm);
             }
 
-            // Award real XP & Credits for completed drive (score + distance + near misses)
-            int distAndMissXp = Mathf.Max(25, Mathf.RoundToInt(distanceKm * 120f) + runNearMissCount * 25);
+            // Award genuine XP & Credits strictly earned from this run's distance, score, and near misses
+            bool hadMeaningfulDrive = distanceKm >= 0.01f || score >= 5f || runNearMissCount > 0;
+            int distAndMissXp = hadMeaningfulDrive
+                ? Mathf.Max(5, Mathf.RoundToInt(distanceKm * 120f) + runNearMissCount * 25)
+                : 0;
             lastRunXpEarned += distAndMissXp;
             AwardXp(distAndMissXp);
 
-            lastRunCreditsEarned = Mathf.Max(25, Mathf.RoundToInt(score * 0.025f + distanceKm * 60f + runNearMissCount * 15f));
+            lastRunCreditsEarned = hadMeaningfulDrive
+                ? Mathf.Max(5, Mathf.RoundToInt(score * 0.025f + distanceKm * 60f + runNearMissCount * 15f))
+                : 0;
             totalCredits += lastRunCreditsEarned;
             PlayerPrefs.SetInt(CreditsKey, totalCredits);
 
+            PlayerPrefs.SetInt(QuestOvertakesKey, questOvertakes);
+            PlayerPrefs.SetInt(QuestOvertakeDoneKey, questOvertakeCompleted ? 1 : 0);
             PlayerPrefs.SetFloat(QuestDistMetersKey, questDistanceMeters);
+            PlayerPrefs.SetInt(QuestDistDoneKey, questDistanceCompleted ? 1 : 0);
             PlayerPrefs.Save();
             OnProgressionUpdated?.Invoke();
             SetState(GameState.GameOver);
@@ -338,11 +368,12 @@ namespace EndlessCarDriving.Core
             float safeDeltaKm = Mathf.Max(0f, deltaDistanceKm);
             distanceKm += safeDeltaKm;
             questDistanceMeters += safeDeltaKm * 1000f;
+            currentSpeedKmh = Mathf.Max(0f, currentSpeedKmh);
             float modeMult = gameMode == DriveGameMode.Chase ? 1.5f : 1.0f;
             score += deltaScore * modeMult;
             if (currentSpeedKmh > topSpeedKmh) topSpeedKmh = currentSpeedKmh;
 
-            if (!questDistanceCompleted && (questDistanceMeters >= DistanceQuestTargetMeters || distanceKm * 1000f >= DistanceQuestTargetMeters))
+            if (!questDistanceCompleted && questDistanceMeters >= DistanceQuestTargetMeters)
             {
                 questDistanceCompleted = true;
                 PlayerPrefs.SetInt(QuestDistDoneKey, 1);
@@ -351,6 +382,22 @@ namespace EndlessCarDriving.Core
                 AwardXp(500);
                 OnProgressionUpdated?.Invoke();
             }
+        }
+
+        public void RegisterOvertake()
+        {
+            if (currentState != GameState.Playing) return;
+            bool wasComplete = questOvertakeCompleted || questOvertakes >= OvertakeQuestTarget;
+            questOvertakes++;
+            PlayerPrefs.SetInt(QuestOvertakesKey, questOvertakes);
+            if (!wasComplete && questOvertakes >= OvertakeQuestTarget)
+            {
+                questOvertakeCompleted = true;
+                PlayerPrefs.SetInt(QuestOvertakeDoneKey, 1);
+                lastRunXpEarned += 500;
+                AwardXp(500);
+            }
+            OnProgressionUpdated?.Invoke();
         }
 
         public void RegisterNearMiss(float bonusScore = 250f)
@@ -367,14 +414,58 @@ namespace EndlessCarDriving.Core
             if (gameMode == DriveGameMode.TimeAttack)
                 modeTimeRemaining = Mathf.Min(99f, modeTimeRemaining + 4f);
 
-            bool wasComplete = questOvertakes >= OvertakeQuestTarget;
-            questOvertakes++;
-            PlayerPrefs.SetInt(QuestOvertakesKey, questOvertakes);
-            if (!wasComplete && questOvertakes >= OvertakeQuestTarget)
+            OnProgressionUpdated?.Invoke();
+        }
+
+        private void EnsureTodayDailyQuests(bool saveNow)
+        {
+            string todayKey = System.DateTime.Now.ToString("yyyy-MM-dd");
+            string savedDate = PlayerPrefs.GetString(QuestDateKey, string.Empty);
+            if (savedDate != todayKey)
             {
-                lastRunXpEarned += 500;
-                AwardXp(500);
+                questOvertakes = 0;
+                questOvertakeCompleted = false;
+                questDistanceMeters = 0f;
+                questDistanceCompleted = false;
+                PlayerPrefs.SetString(QuestDateKey, todayKey);
+                PlayerPrefs.SetInt(QuestOvertakesKey, 0);
+                PlayerPrefs.SetInt(QuestOvertakeDoneKey, 0);
+                PlayerPrefs.SetFloat(QuestDistMetersKey, 0f);
+                PlayerPrefs.SetInt(QuestDistDoneKey, 0);
+                if (saveNow) PlayerPrefs.Save();
             }
+            else
+            {
+                questOvertakes = Mathf.Max(0, PlayerPrefs.GetInt(QuestOvertakesKey, 0));
+                questOvertakeCompleted = PlayerPrefs.GetInt(QuestOvertakeDoneKey, 0) == 1 || questOvertakes >= OvertakeQuestTarget;
+                questDistanceMeters = Mathf.Max(0f, PlayerPrefs.GetFloat(QuestDistMetersKey, 0f));
+                questDistanceCompleted = PlayerPrefs.GetInt(QuestDistDoneKey, 0) == 1 || questDistanceMeters >= DistanceQuestTargetMeters;
+            }
+        }
+
+        [ContextMenu("Reset Saved Progress (Test Rookie Start)")]
+        public void ResetSavedProgress()
+        {
+            highScore = 0f;
+            bestDistanceKm = 0f;
+            totalXp = 0;
+            totalCredits = 0;
+            questOvertakes = 0;
+            questOvertakeCompleted = false;
+            questDistanceMeters = 0f;
+            questDistanceCompleted = false;
+            string todayKey = System.DateTime.Now.ToString("yyyy-MM-dd");
+            PlayerPrefs.DeleteKey(HighScoreKey);
+            PlayerPrefs.DeleteKey(BestDistKey);
+            PlayerPrefs.SetInt(XpKey, 0);
+            PlayerPrefs.SetInt(CreditsKey, 0);
+            PlayerPrefs.SetInt(ProfileSchemaKey, 1);
+            PlayerPrefs.SetString(QuestDateKey, todayKey);
+            PlayerPrefs.SetInt(QuestOvertakesKey, 0);
+            PlayerPrefs.SetInt(QuestOvertakeDoneKey, 0);
+            PlayerPrefs.SetFloat(QuestDistMetersKey, 0f);
+            PlayerPrefs.SetInt(QuestDistDoneKey, 0);
+            PlayerPrefs.Save();
             OnProgressionUpdated?.Invoke();
         }
 

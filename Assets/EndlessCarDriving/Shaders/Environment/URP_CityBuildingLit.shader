@@ -178,28 +178,42 @@ Shader "EndlessCarDriving/URP_CityBuildingLit"
 
                 half3 surfaceCol = lerp(solidLit, glassLit, (half)(glassMask * lerp(0.55, 1.0, windowCrisp)));
 
-                // Stochastic illuminated office/apartment rooms synced cleanly with Day/Sunset/Night
+                // Stochastic illuminated office/apartment rooms: dark obsidian glass towers + crisp warm amber & cyan pinpoints
                 float2 cell = float2(floor(horizM / (max(2.0, _AtlasWidthMeters) * 0.25)), floor(vertM / (max(2.0, _AtlasHeightMeters) * 0.25)));
                 float rnd = CityHash21(cell + float2(bSeed, floor(cell.y * 0.5)));
                 float suite = CityHash21(float2(floor(cell.x * 0.4), cell.y) + bSeed * 0.31);
-                float onChance = lerp(0.03, _WindowFill * 0.75, smoothstep(0.24, 0.86, _EnvNightFactor));
-                float isLit = step(1.0 - onChance, rnd * 0.52 + suite * 0.28 + roomVar * 0.20) * glassMask;
+                float floorBand = smoothstep(0.65, 0.92, CityHash21(float2(bSeed * 0.17, floor(cell.y * 0.5))));
+                float nightBoost = smoothstep(0.24, 0.86, _EnvNightFactor);
+                float onChance = lerp(0.03, saturate(_WindowFill * 0.58 + floorBand * 0.09), nightBoost);
+                float isLit = step(1.0 - onChance, rnd * 0.55 + suite * 0.28 + roomVar * 0.17) * glassMask;
 
-                half3 localRoomHue = lerp(_WarmWindowColor.rgb, _CoolWindowColor.rgb, step(0.62, CityHash21(cell * 1.7 + 9.2)));
-                half3 roomHue = lerp(_WarmWindowColor.rgb * 0.72h + _CoolWindowColor.rgb * 0.28h, localRoomHue, (half)windowCrisp);
-                float glowFade = lerp(0.04, 0.92, smoothstep(0.12, 0.90, _EnvNightFactor));
-                float distWinFactor = lerp(onChance * 0.36, isLit * depthShade, windowCrisp);
+                half3 warmRich = lerp(_WarmWindowColor.rgb, half3(1.0, 0.62, 0.22), (half)(nightBoost * 0.65));
+                half3 coolRich = lerp(_CoolWindowColor.rgb, half3(0.32, 0.86, 1.0), (half)(nightBoost * 0.55));
+                half3 localRoomHue = lerp(warmRich, coolRich, step(0.76, CityHash21(cell * 1.7 + 9.2)));
+                half3 roomHue = lerp(warmRich * 0.78h + coolRich * 0.22h, localRoomHue, (half)windowCrisp);
+                float glowFade = lerp(0.04, 1.05, smoothstep(0.12, 0.90, _EnvNightFactor));
+                float distWinFactor = lerp(onChance * 0.28, isLit * max(0.35, depthShade), windowCrisp);
                 half3 windowEmissive = roomHue * (half)(distWinFactor * glowFade * _EmissivePower);
+
+                // Darken structural concrete & distant skyline silhouettes sharply at night so windows pop like real LA downtown
+                surfaceCol *= (half)lerp(1.0, 0.28, nightBoost);
+
+                // Subtle zero-cost cyan & warm amber street-level bounce wash rising up building bases at night
+                float baseH = exp(-max(0.0, vertM) * 0.055);
+                float streetHueSel = CityHash21(float2(floor(IN.positionWS.x * 0.04), floor(IN.positionWS.z * 0.025)));
+                half3 streetBounceCol = lerp(half3(0.06, 0.48, 0.72), half3(0.85, 0.46, 0.12), step(0.60, streetHueSel));
+                half3 streetBounce = streetBounceCol * (half)(baseH * isSideWall * nightBoost * 0.26);
 
                 // Skyline penthouse crown LED accent strip + aviation beacon
                 float isCrown = smoothstep(0.62, 0.80, role) * (1.0 - smoothstep(0.84, 0.94, role));
                 float isBeacon = smoothstep(0.90, 0.99, role);
                 float pulse = 0.55 + 0.45 * sin(_Time.y * 2.8 + bSeed);
 
-                half3 crownEmissive = _CrownAccentColor.rgb * (half)(isCrown * lerp(0.16, 1.30, _EnvNightFactor));
-                half3 beaconEmissive = half3(1.0, 0.16, 0.12) * (half)(isBeacon * pulse * lerp(0.32, 1.55, _EnvNightFactor));
+                half3 crownTint = lerp(_CrownAccentColor.rgb, half3(0.58, 0.92, 1.0), (half)(nightBoost * 0.40));
+                half3 crownEmissive = crownTint * (half)(isCrown * lerp(0.16, 1.95, _EnvNightFactor));
+                half3 beaconEmissive = half3(1.0, 0.16, 0.12) * (half)(isBeacon * pulse * lerp(0.32, 1.65, _EnvNightFactor));
 
-                half3 finalCol = surfaceCol + windowEmissive + crownEmissive + beaconEmissive;
+                half3 finalCol = surfaceCol + windowEmissive + streetBounce + crownEmissive + beaconEmissive;
                 finalCol = MixFog(finalCol, IN.fogFactor);
                 return half4(finalCol, 1.0);
             }

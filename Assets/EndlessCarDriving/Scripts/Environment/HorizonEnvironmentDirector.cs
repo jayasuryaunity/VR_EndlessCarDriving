@@ -40,9 +40,11 @@ namespace EndlessCarDriving.Environment
         [SerializeField] private Light sunLight;
         [SerializeField] private Material dynamicSkyboxMaterial;
         [SerializeField] private ReflectionProbe carReflectionProbe;
+        [SerializeField] private HorizonProceduralBiomeRuntime proceduralBiomeRuntime;
 
         [Header("Endless Corridor Chunk Pool")]
         [SerializeField] private float chunkLengthMeters = 120f;
+        private Light carCabinLight;
         [SerializeField] private int behindChunkOffset = 2;
         [SerializeField] private Transform[] corridorChunks;
 
@@ -164,6 +166,10 @@ namespace EndlessCarDriving.Environment
                     assignedSlots[poolIdx] = slot;
                     Vector3 cp = chunk.position;
                     chunk.position = new Vector3(cp.x, cp.y, slot * chunkLengthMeters);
+                    if (proceduralBiomeRuntime == null)
+                        proceduralBiomeRuntime = GetComponent<HorizonProceduralBiomeRuntime>();
+                    if (proceduralBiomeRuntime != null)
+                        proceduralBiomeRuntime.OnChunkSlotAssigned(poolIdx, slot);
                 }
             }
         }
@@ -225,30 +231,30 @@ namespace EndlessCarDriving.Environment
                 fogCol = new Color(0.78f, 0.49f, 0.39f);
                 fogDensity = 0.00105f;
             }
-            else // Night ("Midnight Neon")
+            else // Night ("Midnight Neon") - bright silvery-blue Moonlight illuminating mountains, trees & roads cleanly
             {
-                sunEuler = new Vector3(24f, 148f, 0f);
-                sunCol = new Color(0.52f, 0.68f, 0.98f);
-                sunIntensity = 0.68f;
+                sunEuler = new Vector3(32f, 148f, 0f);
+                sunCol = new Color(0.55f, 0.70f, 0.96f);
+                sunIntensity = 0.88f;
 
-                zenith = new Color(0.02f, 0.04f, 0.13f);
-                midSky = new Color(0.06f, 0.10f, 0.24f);
-                horizon = new Color(0.15f, 0.17f, 0.36f);
-                ground = new Color(0.03f, 0.05f, 0.11f);
-                cloudLit = new Color(0.26f, 0.33f, 0.52f);
-                cloudShadow = new Color(0.05f, 0.07f, 0.15f);
-                cloudCov = 0.44f;
+                zenith = new Color(0.012f, 0.022f, 0.048f);
+                midSky = new Color(0.024f, 0.042f, 0.082f);
+                horizon = new Color(0.048f, 0.086f, 0.155f);
+                ground = new Color(0.018f, 0.030f, 0.055f);
+                cloudLit = new Color(0.12f, 0.18f, 0.28f);
+                cloudShadow = new Color(0.025f, 0.040f, 0.072f);
+                cloudCov = 0.28f;
                 nightFactor = 1.00f;
-                starInt = 1.35f;
-                cityGlow = new Color(0.46f, 0.24f, 0.58f);
-                cityGlowStr = 0.42f;
+                starInt = 1.65f;
+                cityGlow = new Color(0.06f, 0.28f, 0.48f);
+                cityGlowStr = 0.18f;
 
-                ambientSky = new Color(0.16f, 0.22f, 0.38f);
-                ambientEq = new Color(0.14f, 0.16f, 0.28f);
-                ambientGround = new Color(0.06f, 0.07f, 0.12f);
+                ambientSky = new Color(0.10f, 0.15f, 0.25f);
+                ambientEq = new Color(0.07f, 0.11f, 0.19f);
+                ambientGround = new Color(0.04f, 0.06f, 0.10f);
 
-                fogCol = new Color(0.09f, 0.11f, 0.24f);
-                fogDensity = 0.00115f;
+                fogCol = new Color(0.030f, 0.052f, 0.092f);
+                fogDensity = 0.00058f;
             }
 
             if (sunLight != null)
@@ -298,6 +304,29 @@ namespace EndlessCarDriving.Environment
             DynamicGI.UpdateEnvironment();
             if (carReflectionProbe != null)
                 carReflectionProbe.RenderProbe();
+
+            // Soft interior cabin dome light when Night mode is selected so dashboard/wheel/hands stay clearly visible
+            if (playerCar != null)
+            {
+                if (carCabinLight == null)
+                {
+                    Transform existing = playerCar.Find("NightCabinDomeLight");
+                    if (existing != null) carCabinLight = existing.GetComponent<Light>();
+                    if (carCabinLight == null)
+                    {
+                        GameObject go = new GameObject("NightCabinDomeLight");
+                        go.transform.SetParent(playerCar, false);
+                        go.transform.localPosition = new Vector3(-0.22f, 1.38f, 0.08f);
+                        carCabinLight = go.AddComponent<Light>();
+                        carCabinLight.type = LightType.Point;
+                        carCabinLight.range = 2.8f;
+                        carCabinLight.color = new Color(0.92f, 0.94f, 1.0f);
+                        carCabinLight.intensity = 1.65f;
+                        carCabinLight.shadows = LightShadows.None;
+                    }
+                }
+                carCabinLight.enabled = (mode == TimeOfDayMode.Night);
+            }
         }
 
         private static void EnsureCameraClipPlanes()
@@ -306,8 +335,8 @@ namespace EndlessCarDriving.Environment
             {
                 if (cam == null) continue;
                 // Preserve dedicated short-range UI overlay cameras (farClip <= 12) and mirror cams
-                if (cam.farClipPlane >= 500f && cam.farClipPlane < 1800f)
-                    cam.farClipPlane = 1800f;
+                if (cam.farClipPlane >= 500f && cam.farClipPlane < 2100f)
+                    cam.farClipPlane = 2100f;
             }
         }
     }

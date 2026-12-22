@@ -205,10 +205,10 @@ namespace EndlessCarDriving.UI
             if (creditsEarnedText != null)
                 creditsEarnedText.text = $"+{creditsEarned:N0} CR";
 
-            // Daily Quests
-            int q1Count = manager != null ? manager.QuestOvertakes : 0;
+            // Daily Quests (live daily tracking only, never hardcoded or spoofed from lifetime best)
             int q1Target = EndlessGameManager.OvertakeQuestTarget;
-            bool q1Done = q1Count >= q1Target;
+            int q1Count = manager != null ? Mathf.Clamp(manager.QuestOvertakes, 0, q1Target) : 0;
+            bool q1Done = manager != null && manager.QuestOvertakeCompleted;
             if (quest1StatusText != null)
             {
                 quest1StatusText.text = q1Done
@@ -221,11 +221,11 @@ namespace EndlessCarDriving.UI
             if (quest1DotImage != null)
                 quest1DotImage.color = q1Done ? new Color(0.96f, 0.78f, 0.30f, 1f) : new Color(0.32f, 0.88f, 1f, 1f);
 
-            float q2Meters = manager != null ? Mathf.Max(manager.QuestDistanceMeters, manager.BestDistanceKm * 1000f) : 0f;
+            float q2Meters = manager != null ? manager.QuestDistanceMeters : 0f;
             bool q2Done = manager != null && manager.QuestDistanceCompleted;
             if (quest2StatusText != null)
             {
-                int dispMeters = Mathf.Min(Mathf.FloorToInt(q2Meters), Mathf.RoundToInt(EndlessGameManager.DistanceQuestTargetMeters));
+                int dispMeters = Mathf.Clamp(Mathf.FloorToInt(q2Meters), 0, Mathf.RoundToInt(EndlessGameManager.DistanceQuestTargetMeters));
                 quest2StatusText.text = q2Done
                     ? "[5,000m] - COMPLETED! (+500 XP)"
                     : $"[{dispMeters:N0}m / 5,000m] - IN PROGRESS (+500 XP)";

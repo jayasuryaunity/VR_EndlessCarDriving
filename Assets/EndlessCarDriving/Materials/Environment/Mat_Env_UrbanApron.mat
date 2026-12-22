@@ -8,7 +8,7 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: Mat_Env_UrbanApron
-  m_Shader: {fileID: 4800000, guid: 0774b43e18f94a94bac2ee78db174509, type: 3}
+  m_Shader: {fileID: 4800000, guid: 4708a6931f9299c4d9a0d30fa995bbb4, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
   m_ValidKeywords: []
@@ -35,17 +35,24 @@ Material:
     m_Floats:
     - _AlphaClip: 0
     - _AtmosphereBlend: 0
+    - _BlockPitch: 44
     - _BumpScale: 1
     - _CullMode: 2
     - _Cutoff: 0.42
-    - _Smoothness: 0.14
+    - _Smoothness: 0.18
+    - _StreetWidthRatio: 0.24
     - _SubsurfaceStrength: 0
     - _UseWorldXZUV: 0
     - _WindStrength: 0
     - _WorldTexScale: 0.08
     m_Colors:
-    - _BaseColor: {r: 0.14, g: 0.15, b: 0.18, a: 1}
+    - _BaseColor: {r: 0.055, g: 0.062, b: 0.078, a: 1}
+    - _DayBlockColor: {r: 0.13999996, g: 0.14999998, b: 0.16999996, a: 1}
+    - _DayStreetColor: {r: 0.089999996, g: 0.09999997, b: 0.11999995, a: 1}
     - _EmissiveTint: {r: 0, g: 0, b: 0, a: 1}
+    - _NightBlockColor: {r: 0.014, g: 0.02, b: 0.032, a: 1}
+    - _NightStreetGlowAmber: {r: 0.97999996, g: 0.53999996, b: 0.15999997, a: 1}
+    - _NightStreetGlowCyan: {r: 0.059999965, g: 0.68, b: 0.96, a: 1}
     - _UVScale: {r: 1, g: 1, b: 0, a: 0}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

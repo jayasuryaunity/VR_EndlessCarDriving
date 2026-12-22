@@ -103,6 +103,9 @@ namespace EndlessCarDriving.Vehicle
         private float overrideBrake;
         private bool overrideNitro;
 
+        private bool prevLeftXHeld;
+        private float nextAllowedPauseToggleTime = -10f;
+
         public float CurrentSpeedKmh { get; private set; }
         public float CurrentRpm => currentRpm;
         public float CurrentThrottle => currentThrottle;
@@ -112,6 +115,36 @@ namespace EndlessCarDriving.Vehicle
         public float NitroDrainPerSec => nitroDrainPerSec;
         public int CurrentGear => gearShifter != null ? gearShifter.CurrentGear : 0;
         public int EffectiveForwardGear => prevEffectiveGear;
+
+        public string GetDetailedGearLabel()
+        {
+            if (gearShifter == null) return $"D{activeForwardGear} (DRIVE AUTO {FormatOrdinal(activeForwardGear)})";
+            switch (gearShifter.CurrentSelectorMode)
+            {
+                case VRGearShifter.SelectorMode.Park:
+                    return "P (PARK)";
+                case VRGearShifter.SelectorMode.Reverse:
+                    return "R (REVERSE)";
+                case VRGearShifter.SelectorMode.Neutral:
+                    return "N (NEUTRAL)";
+                case VRGearShifter.SelectorMode.DriveAuto:
+                    int dGear = Mathf.Clamp(activeForwardGear, 1, 10);
+                    return $"D{dGear} (DRIVE AUTO {FormatOrdinal(dGear)})";
+                case VRGearShifter.SelectorMode.Manual:
+                    int mGear = Mathf.Clamp(gearShifter.CurrentGear, 1, 10);
+                    return $"M{mGear} (MANUAL {FormatOrdinal(mGear)})";
+                default:
+                    return "N (NEUTRAL)";
+            }
+        }
+
+        private static string FormatOrdinal(int n)
+        {
+            if (n == 1) return "1ST";
+            if (n == 2) return "2ND";
+            if (n == 3) return "3RD";
+            return $"{n}TH";
+        }
 
         public event Action<int, int, bool> OnGearShifted;
 
@@ -685,15 +718,49 @@ namespace EndlessCarDriving.Vehicle
             return Mathf.Clamp01((raw - deadzone) / Mathf.Max(0.01f, 1f - deadzone));
         }
 
-        private static bool IsPausePressed()
+        private bool IsPausePressed()
         {
-            if (OVRInput.GetDown(OVRInput.RawButton.Start, OVRInput.Controller.Touch) ||
-                OVRInput.GetDown(OVRInput.RawButton.Start, OVRInput.Controller.LTouch))
-                return true;
+            if (Time.unscaledTime < nextAllowedPauseToggleTime)
+            {
+                prevLeftXHeld = ReadLeftXControllerButtonHeld();
+                return false;
+            }
+
+            bool pressed =
+                OVRInput.GetDown(OVRInput.RawButton.X, OVRInput.Controller.Touch) ||
+                OVRInput.GetDown(OVRInput.RawButton.X, OVRInput.Controller.LTouch) ||
+                OVRInput.GetDown(OVRInput.Button.Three) ||
+                OVRInput.GetDown(OVRInput.RawButton.Start, OVRInput.Controller.Touch) ||
+                OVRInput.GetDown(OVRInput.RawButton.Start, OVRInput.Controller.LTouch);
+
+            bool xrLeftXHeld = ReadLeftXControllerButtonHeld();
+            if (xrLeftXHeld && !prevLeftXHeld)
+                pressed = true;
+            prevLeftXHeld = xrLeftXHeld;
+
 #if ENABLE_INPUT_SYSTEM
             var kb = UnityEngine.InputSystem.Keyboard.current;
-            if (kb != null && kb.escapeKey.wasPressedThisFrame) return true;
+            if (kb != null && kb.escapeKey.wasPressedThisFrame) pressed = true;
 #endif
+            if (pressed)
+                nextAllowedPauseToggleTime = Time.unscaledTime + 0.35f;
+            return pressed;
+        }
+
+        private static bool ReadLeftXControllerButtonHeld()
+        {
+            if (OVRInput.Get(OVRInput.RawButton.X, OVRInput.Controller.Touch) ||
+                OVRInput.Get(OVRInput.RawButton.X, OVRInput.Controller.LTouch))
+                return true;
+
+            var leftDev = UnityEngine.XR.InputDevices.GetDeviceAtXRNode(UnityEngine.XR.XRNode.LeftHand);
+            if (leftDev.isValid &&
+                (leftDev.characteristics & UnityEngine.XR.InputDeviceCharacteristics.Controller) != 0 &&
+                (leftDev.characteristics & UnityEngine.XR.InputDeviceCharacteristics.HandTracking) == 0 &&
+                leftDev.TryGetFeatureValue(UnityEngine.XR.CommonUsages.primaryButton, out bool xPressed))
+            {
+                return xPressed;
+            }
             return false;
         }
 

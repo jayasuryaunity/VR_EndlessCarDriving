@@ -988,10 +988,7 @@ namespace EndlessCarDriving.Vehicle
                 stickNeutralLatch = true;
             }
 
-            // Left Controller X / Y = Lexus Steering Paddle Shifter Down / Up
-            if (OVRInput.GetDown(OVRInput.RawButton.X, OVRInput.Controller.Touch) ||
-                OVRInput.GetDown(OVRInput.RawButton.X, OVRInput.Controller.LTouch))
-                PulsePaddleShift(-1);
+            // Left Controller Y = Steering Paddle Upshift (Left X is dedicated to Pause Menu)
             if (OVRInput.GetDown(OVRInput.RawButton.Y, OVRInput.Controller.Touch) ||
                 OVRInput.GetDown(OVRInput.RawButton.Y, OVRInput.Controller.LTouch))
                 PulsePaddleShift(+1);

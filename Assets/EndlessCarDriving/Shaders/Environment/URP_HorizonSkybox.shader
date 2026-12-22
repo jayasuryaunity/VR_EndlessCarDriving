@@ -3,6 +3,7 @@ Shader "EndlessCarDriving/URP_HorizonSkybox"
     Properties
     {
         [NoScaleOffset] _CloudTex ("Equirectangular Volumetric Clouds", 2D) = "black" {}
+        [NoScaleOffset] _NightSkyTex ("Equirectangular Milky Way Night Sky", 2D) = "black" {}
         _ZenithColor ("Zenith Color", Color) = (0.11, 0.34, 0.72, 1.0)
         _MidSkyColor ("Mid Sky Color", Color) = (0.34, 0.62, 0.90, 1.0)
         _HorizonColor ("Horizon Color", Color) = (0.76, 0.88, 0.98, 1.0)
@@ -64,6 +65,7 @@ Shader "EndlessCarDriving/URP_HorizonSkybox"
             };
 
             TEXTURE2D(_CloudTex); SAMPLER(sampler_CloudTex);
+            TEXTURE2D(_NightSkyTex); SAMPLER(sampler_NightSkyTex);
 
             CBUFFER_START(UnityPerMaterial)
                 half4 _ZenithColor;
@@ -122,13 +124,14 @@ Shader "EndlessCarDriving/URP_HorizonSkybox"
                 float horizonBand = exp(-abs(y) * 8.5);
                 sky += _CityHorizonGlow.rgb * (half)(horizonBand * _CityGlowStrength);
 
-                // Solar Mie corona + crisp solar disc
+                // Solar Mie corona + crisp solar disc (suppress solar corona at Night so sky stays deep midnight)
+                float daySunVis = saturate(1.0 - _NightFactor * 0.94);
                 float sunDot = saturate(dot(dir, sunDir));
                 float sunAboveHorizon = smoothstep(-0.10, 0.04, y);
-                float wideHalo = pow(sunDot, 3.2) * 0.38;
-                float tightHalo = pow(sunDot, _SunGlowPower) * _SunGlowIntensity;
+                float wideHalo = pow(sunDot, 3.2) * 0.38 * daySunVis;
+                float tightHalo = pow(sunDot, _SunGlowPower) * _SunGlowIntensity * daySunVis;
                 float discAngle = acos(clamp(dot(dir, sunDir), -1.0, 1.0));
-                float sunDisc = (1.0 - smoothstep(_SunSize * 0.65, _SunSize * 1.15, discAngle)) * (1.0 - _NightFactor * 0.88);
+                float sunDisc = (1.0 - smoothstep(_SunSize * 0.65, _SunSize * 1.15, discAngle)) * saturate(1.0 - _NightFactor * 0.96);
 
                 sky += _SunColor.rgb * (half)((wideHalo + tightHalo) * sunAboveHorizon);
                 sky = lerp(sky, _SunColor.rgb * 1.25h, (half)(sunDisc * sunAboveHorizon));
@@ -152,36 +155,29 @@ Shader "EndlessCarDriving/URP_HorizonSkybox"
                 {
                     float3 moonDir = normalize(float3(max(0.28, abs(sunDir.x) + 0.22), 0.34, max(0.75, abs(sunDir.z))));
                     float moonAngle = acos(clamp(dot(dir, moonDir), -1.0, 1.0));
-                    float moonDisc = 1.0 - smoothstep(0.016, 0.021, moonAngle);
-                    float moonGlow = pow(saturate(dot(dir, moonDir)), 22.0) * 0.42;
-                    sky += half3(0.72, 0.85, 1.0) * (half)(moonGlow * _NightFactor * sunAboveHorizon);
+                    float moonDisc = 1.0 - smoothstep(0.014, 0.019, moonAngle);
+                    float moonGlow = pow(saturate(dot(dir, moonDir)), 140.0) * 0.20 + pow(saturate(dot(dir, moonDir)), 32.0) * 0.045;
+                    sky += half3(0.68, 0.82, 1.0) * (half)(moonGlow * _NightFactor * sunAboveHorizon);
                     sky = lerp(sky, half3(0.96, 0.98, 1.0), (half)(moonDisc * _NightFactor * sunAboveHorizon * (1.0 - totalCloudOcc * 0.82)));
 
-                    if (y > 0.025)
+                    if (y > 0.01)
                     {
-                        float2 starUV = dir.xz / (y + 0.38) * 76.0;
-                        float2 cell = floor(starUV);
-                        float2 f = frac(starUV) - 0.5;
-                        float rnd = SkyHash21(cell);
-                        float starMask = step(0.962, rnd);
-                        float2 jitter = float2(SkyHash21(cell + 19.3), SkyHash21(cell + 47.1)) - 0.5;
-                        float dist = length(f - jitter * 0.52);
-                        float sizeR = lerp(0.030, 0.065, SkyHash21(cell + 7.1));
-                        float twinkle = 0.72 + 0.28 * sin(_Time.y * (1.5 + rnd * 4.0) + rnd * 62.0);
-                        float star = (1.0 - smoothstep(0.0, sizeR, dist)) * starMask * twinkle;
-                        float skyVis = smoothstep(0.03, 0.24, y) * (1.0 - totalCloudOcc * 0.92);
-                        half3 starTint = lerp(half3(0.84, 0.90, 1.0), half3(1.0, 0.94, 0.82), (half)SkyHash21(cell + 91.7));
-                        sky += starTint * (half)(star * _StarIntensity * _NightFactor * skyVis);
+                        // Hardware mip-mapped 2048x1024 Milky Way & Starfield equirectangular panorama (zero VR flicker!)
+                        float nightU = atan2(dir.z, dir.x) * (0.5 / 3.14159265) + 0.5;
+                        float nightV = asin(clamp(dir.y, -1.0, 1.0)) / 3.14159265 + 0.5;
+                        half3 milkyWay = SAMPLE_TEXTURE2D(_NightSkyTex, sampler_NightSkyTex, float2(frac(nightU), nightV)).rgb;
+                        float skyVis = smoothstep(0.015, 0.22, y) * (1.0 - totalCloudOcc * 0.75);
+                        sky += milkyWay * (half)(_StarIntensity * 0.72 * _NightFactor * skyVis);
                     }
                 }
 
                 // Multi-scattered volumetric cirrus + cumulus blend
-                half3 cirrusCol = lerp(_CloudColorShadow.rgb, _CloudColorLit.rgb, 0.72h) + _SunColor.rgb * (half)(pow(sunDot, 4.0) * 0.42);
+                half3 cirrusCol = lerp(_CloudColorShadow.rgb, _CloudColorLit.rgb, 0.72h) + _SunColor.rgb * (half)(pow(sunDot, 4.0) * 0.42 * daySunVis);
                 sky = lerp(sky, cirrusCol, (half)cirAlpha);
 
                 float forwardMie = pow(sunDot, 6.0) * 0.75 + pow(sunDot, 2.0) * 0.25;
-                float litWeight = saturate(lightTrans * 0.88 + forwardMie * 0.45 * (1.0 - cumDens * 0.45));
-                half3 cumLit = _CloudColorLit.rgb + _SunColor.rgb * (half)(forwardMie * 0.52);
+                float litWeight = saturate(lightTrans * 0.88 + forwardMie * 0.45 * daySunVis * (1.0 - cumDens * 0.45));
+                half3 cumLit = _CloudColorLit.rgb + _SunColor.rgb * (half)(forwardMie * 0.52 * daySunVis);
                 half3 cumCol = lerp(_CloudColorShadow.rgb, cumLit, (half)litWeight);
                 // Blend lower cloud base gracefully with atmospheric horizon haze
                 cumCol = lerp(cumCol, _HorizonColor.rgb, (half)(exp(-y * 14.0) * 0.55));

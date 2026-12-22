@@ -1,0 +1,55 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Mat_Env_DesertTerrain
+  m_Shader: {fileID: 4800000, guid: 5adc088a75979bd40a801547d3eda35d, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 1
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _PrimaryAlbedo:
+        m_Texture: {fileID: 2800000, guid: 8395a9c9bed6fcf4dbc4377f7c2427b8, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _PrimaryNormal:
+        m_Texture: {fileID: 2800000, guid: 019a8cfbb9737a242bde00b4e70f5bfa, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _SteepAlbedo:
+        m_Texture: {fileID: 2800000, guid: 26d09eff89244cf4bbe9e1bb38d10beb, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _SteepNormal:
+        m_Texture: {fileID: 2800000, guid: 03041b8a2dbf59443a4404c43706e44a, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _BumpStrength: 1.55
+    - _FlatScale: 0.145
+    - _FogFadeFactor: 1
+    - _IsDesertMode: 1
+    - _SmoothFlat: 0.18
+    - _SmoothSteep: 0.2
+    - _SteepScale: 0.055
+    m_Colors:
+    - _FlatTint: {r: 1, g: 1, b: 1, a: 1}
+    - _SteepTint: {r: 1, g: 1, b: 1, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

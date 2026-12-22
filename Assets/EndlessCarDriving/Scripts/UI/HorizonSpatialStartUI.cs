@@ -18,6 +18,7 @@ namespace EndlessCarDriving.UI
         [SerializeField] private GameObject windshieldHudRoot;
         [SerializeField] private GameObject gameOverRoot;
         [SerializeField] private HorizonSpatialRetryUI panoramicRetryUI;
+        [SerializeField] private HorizonSpatialPauseUI panoramicPauseUI;
 
         [Header("Center Start & Mode Cards")]
         [SerializeField] private Button startRunButton;
@@ -104,6 +105,8 @@ namespace EndlessCarDriving.UI
 
             if (panoramicRetryUI == null)
                 panoramicRetryUI = GetComponentInChildren<HorizonSpatialRetryUI>(true);
+            if (panoramicPauseUI == null)
+                panoramicPauseUI = GetComponentInChildren<HorizonSpatialPauseUI>(true);
             AutoResolveHudReferences();
 
             gm = EndlessGameManager.Instance;
@@ -402,16 +405,18 @@ namespace EndlessCarDriving.UI
 
             if (quest1ProgressText != null)
             {
-                bool q1Done = gm.QuestOvertakes >= EndlessGameManager.OvertakeQuestTarget;
-                quest1ProgressText.text = q1Done ? "[COMPLETE]" : $"[{gm.QuestOvertakes}/{EndlessGameManager.OvertakeQuestTarget}]";
+                int q1Target = EndlessGameManager.OvertakeQuestTarget;
+                bool q1Done = gm.QuestOvertakeCompleted;
+                int dispQ1 = Mathf.Clamp(gm.QuestOvertakes, 0, q1Target);
+                quest1ProgressText.text = q1Done ? "[COMPLETE]" : $"[{dispQ1}/{q1Target}]";
                 quest1ProgressText.color = q1Done ? completeAmber : progressIce;
             }
 
             if (quest2ProgressText != null)
             {
-                float q2Meters = Mathf.Max(gm.QuestDistanceMeters, gm.BestDistanceKm * 1000f);
-                bool q2Done = gm.QuestDistanceCompleted || q2Meters >= EndlessGameManager.DistanceQuestTargetMeters;
-                int meters = Mathf.FloorToInt(q2Meters);
+                float q2Meters = gm.QuestDistanceMeters;
+                bool q2Done = gm.QuestDistanceCompleted;
+                int meters = Mathf.Clamp(Mathf.FloorToInt(q2Meters), 0, Mathf.RoundToInt(EndlessGameManager.DistanceQuestTargetMeters));
                 quest2ProgressText.text = q2Done ? "[COMPLETE]" : $"[{meters:N0}/5,000m]";
                 quest2ProgressText.color = q2Done ? completeAmber : progressIce;
             }
@@ -518,11 +523,12 @@ namespace EndlessCarDriving.UI
                 panoramicMenuRoot.SetActive(state == GameState.Menu);
 
             if (windshieldHudRoot != null)
-                windshieldHudRoot.SetActive(state == GameState.Playing || state == GameState.Paused);
+                windshieldHudRoot.SetActive(state == GameState.Playing || (panoramicPauseUI == null && state == GameState.Paused));
 
             bool usePanoramicRetry = panoramicRetryUI != null;
+            bool usePanoramicPause = panoramicPauseUI != null;
             if (gameOverRoot != null)
-                gameOverRoot.SetActive(state == GameState.Paused || (!usePanoramicRetry && state == GameState.GameOver));
+                gameOverRoot.SetActive((!usePanoramicPause && state == GameState.Paused) || (!usePanoramicRetry && state == GameState.GameOver));
 
             if (panoramicRetryUI != null)
             {
@@ -530,6 +536,14 @@ namespace EndlessCarDriving.UI
                     panoramicRetryUI.OnShowRetryMenu();
                 else if (panoramicRetryUI.gameObject.activeSelf)
                     panoramicRetryUI.gameObject.SetActive(false);
+            }
+
+            if (panoramicPauseUI != null)
+            {
+                if (state == GameState.Paused)
+                    panoramicPauseUI.OnShowPauseMenu();
+                else if (panoramicPauseUI.gameObject.activeSelf)
+                    panoramicPauseUI.gameObject.SetActive(false);
             }
 
             if (state == GameState.Menu)

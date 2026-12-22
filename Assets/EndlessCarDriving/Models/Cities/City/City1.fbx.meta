@@ -1,0 +1,766 @@
+fileFormatVersion: 2
+guid: 3352681f824089d478dd50c4cfc7d2c0
+ModelImporter:
+  serializedVersion: 24600
+  internalIDToNameTable: []
+  externalObjects:
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: Merged_materials
+    second: {fileID: 2100000, guid: aa535b86b4d5b9d428928a042900cb85, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041
+    second: {fileID: 2100000, guid: 455e5d654ac300841ac8fe8f80faffca, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_0
+    second: {fileID: 2100000, guid: d5a4c1431de5ea845a69bac7ad4e66c4, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_1
+    second: {fileID: 2100000, guid: 33291733075697047b88bc72dbbd7c14, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_10
+    second: {fileID: 2100000, guid: eb5bbec74fde1bd4186c968f3aefd6eb, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_11
+    second: {fileID: 2100000, guid: 66d653e4851b1d340b3a3fd6150e0258, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_12
+    second: {fileID: 2100000, guid: c0402cce23e82324587366616292037d, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_13
+    second: {fileID: 2100000, guid: 79f628c93a8b71f408957ee9f1184117, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_14
+    second: {fileID: 2100000, guid: 8b09b207e5cc41645b740cd6cab99b00, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_15
+    second: {fileID: 2100000, guid: 736e6b704a8d1194b8c03fb8011a3962, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_16
+    second: {fileID: 2100000, guid: df666be213c92fd49b59cf3aba9ad12d, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_17
+    second: {fileID: 2100000, guid: f787e421cb827a7499124d42ff64b30b, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_18
+    second: {fileID: 2100000, guid: 0b3aa10f44b50ed4488668b1799551a2, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_19
+    second: {fileID: 2100000, guid: f84e4bfe60bda7c4390e7c296d924a35, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_2
+    second: {fileID: 2100000, guid: a6b1731046696b94ab776e34b45e76f1, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_20
+    second: {fileID: 2100000, guid: 2a7af828d8d51d5409e1c9365f2a7ae5, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_21
+    second: {fileID: 2100000, guid: 579f3e03a52f64646a79651ed0ba9726, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_22
+    second: {fileID: 2100000, guid: 5624fb4f8cb00f24da9b673840389770, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_23
+    second: {fileID: 2100000, guid: abcc11e4972a45b43b1190188514122d, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_24
+    second: {fileID: 2100000, guid: db05ee5ef5dc23b4db32a62850a61cf2, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_25
+    second: {fileID: 2100000, guid: 7c4a8d806f842734180a5df2ad68ab3a, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_26
+    second: {fileID: 2100000, guid: a51484c71a97fe6439d9fab74da198a5, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_27
+    second: {fileID: 2100000, guid: 01c0d60ff66540a43992ac71ef28d901, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_28
+    second: {fileID: 2100000, guid: c481e67912915af4bb7ca2815aaa5dea, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_29
+    second: {fileID: 2100000, guid: d0759fd503e341d45832aab39b17adad, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_3
+    second: {fileID: 2100000, guid: 72eb4b098021fbc4f86ee32a942ab410, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_30
+    second: {fileID: 2100000, guid: 0f9f4bf70c8ff764989016c8d1919cfc, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_31
+    second: {fileID: 2100000, guid: 3c7df4da70a05b1449e50e58890f7d92, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_32
+    second: {fileID: 2100000, guid: 0372b2e1bec5c274faae9375079eccaf, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_33
+    second: {fileID: 2100000, guid: 19b26e29a45a345449f37fc70a5f98d4, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_34
+    second: {fileID: 2100000, guid: f88f3776c609edd4f807f2f4d8041023, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_35
+    second: {fileID: 2100000, guid: 3db6dcd21e48a8144a574eb83c12987c, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_36
+    second: {fileID: 2100000, guid: 282affff5dca37746bfc5772b79e0332, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_37
+    second: {fileID: 2100000, guid: b0d1cc62e7460594e85d96e43e18121f, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_38
+    second: {fileID: 2100000, guid: 6d1d7c2aeab25c84aa661474bef184c2, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_39
+    second: {fileID: 2100000, guid: f723d90b1cf634646856e287b94d71b6, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_4
+    second: {fileID: 2100000, guid: 761f3cbbce0d19f438099ddfe13c9267, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_40
+    second: {fileID: 2100000, guid: 092c941750189624b8a9307073a61896, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_41
+    second: {fileID: 2100000, guid: f63e1a78776755942afca56da506e106, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_42
+    second: {fileID: 2100000, guid: 80eb85c7882d5584cbb01e9a20fc54c5, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_43
+    second: {fileID: 2100000, guid: aa092c49d542db44e8c84507897010ea, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_44
+    second: {fileID: 2100000, guid: e18b867d86ac7404e992f7d078915558, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_45
+    second: {fileID: 2100000, guid: 456b87f35490f1443978636530c0d24e, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_46
+    second: {fileID: 2100000, guid: e289512adac294046ac653ad63a63a47, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_47
+    second: {fileID: 2100000, guid: 77893cc4525693d468391eb485dd5593, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_48
+    second: {fileID: 2100000, guid: 15cc2290763affd4ab051314a520d158, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_49
+    second: {fileID: 2100000, guid: d74a65b1c9185d6499ff67e65da35835, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_5
+    second: {fileID: 2100000, guid: e066d86014a43304fbacd9d9e71e4986, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_50
+    second: {fileID: 2100000, guid: 2e34d31aaeb69d84ebf46deb53bd84f6, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_51
+    second: {fileID: 2100000, guid: 4f89a5839377ed449a6736ac181feb78, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_52
+    second: {fileID: 2100000, guid: 4a835c37e57054e48ac808253c567a5b, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_53
+    second: {fileID: 2100000, guid: 2a44e7b557f00144db33e2b65b664cc7, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_54
+    second: {fileID: 2100000, guid: fc9d862ccf5498c49a3267432fc28cf4, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_55
+    second: {fileID: 2100000, guid: c927f8ba5b170cd4292edbd08cdff1de, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_56
+    second: {fileID: 2100000, guid: 3e303e5868af65049a51a2303a883321, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_57
+    second: {fileID: 2100000, guid: 2efd1f76fe50a614ea29f80e949c258d, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_58
+    second: {fileID: 2100000, guid: 9fe87efd425754b4782ba08ea9be68b2, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_59
+    second: {fileID: 2100000, guid: 3634f96828d386d4fb6e1639a72a607f, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_6
+    second: {fileID: 2100000, guid: e5cf1f74dc2d1c848934c0afb0e0bfed, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_60
+    second: {fileID: 2100000, guid: b342b80ceb1bf7b458ad283d0ccb6f64, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_61
+    second: {fileID: 2100000, guid: fea2719668ddca74cbf3d0be21a38d02, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_62
+    second: {fileID: 2100000, guid: 365aa2c8592d5ff44bd2ae687ab5277d, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_63
+    second: {fileID: 2100000, guid: ad32ff9860e992442a11490ea21b767b, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_64
+    second: {fileID: 2100000, guid: 2b49b10d381d17242ab3cac0476117f0, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_65
+    second: {fileID: 2100000, guid: 75b08222efe2560449284228b5ebb7b6, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_66
+    second: {fileID: 2100000, guid: 99f233ac838e1a2448128431ecfb9e39, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_67
+    second: {fileID: 2100000, guid: d08c96377d9f48f468cb2c808fd29521, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_68
+    second: {fileID: 2100000, guid: ac9b7bc31e9121d49b58627401d712a7, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_69
+    second: {fileID: 2100000, guid: e7c7f431a71c2144d9548e127864cae1, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_7
+    second: {fileID: 2100000, guid: b642dce73dffc4c448600c9605f2280c, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_70
+    second: {fileID: 2100000, guid: 73472a85274e4e748ad2fe0d8ff53bd7, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_71
+    second: {fileID: 2100000, guid: 9784aad35aa0651468e958e25a8c1553, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_72
+    second: {fileID: 2100000, guid: 0e72d479c459f2f4e84230dfbd8ce244, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_73
+    second: {fileID: 2100000, guid: 4c987a2c3c779d04b80b46fc7e25faaa, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_74
+    second: {fileID: 2100000, guid: 77cd24ae87fdb68499bf2aa019906914, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_75
+    second: {fileID: 2100000, guid: c13eccd5191b5f543b841611c83ef83f, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_76
+    second: {fileID: 2100000, guid: 018d5aa1d00abf84a96dabdc7bad1d8e, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_77
+    second: {fileID: 2100000, guid: e4e1989b48fdcf540b1e93aac13d6264, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_78
+    second: {fileID: 2100000, guid: 4bf9c5c8b6d43334aa29ba0a1aec903f, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_79
+    second: {fileID: 2100000, guid: 74f672e3d6859a540a2984dc58c62457, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_8
+    second: {fileID: 2100000, guid: a53772dc7941dbb4eb68959fe510d1e0, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_80
+    second: {fileID: 2100000, guid: c2644761b26bba848bc965c79f5b31d9, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_81
+    second: {fileID: 2100000, guid: 63c559cbbba4ccb42964d7b67e2c9f1f, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_82
+    second: {fileID: 2100000, guid: 43a9d1c333e2b5540a8655c48ca6e1ad, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_83
+    second: {fileID: 2100000, guid: 379f70927a9f1354598c0edab68c93d9, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_84
+    second: {fileID: 2100000, guid: d7da791e3268402418d7cde945f3cfc3, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_85
+    second: {fileID: 2100000, guid: 30f880f0ad74ad14d938ad0379fcb977, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_86
+    second: {fileID: 2100000, guid: f12b46d640348f64fbfad0b9fceabdfb, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_87
+    second: {fileID: 2100000, guid: 2cbc800e751ee874a8d36c9685457d4d, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_88
+    second: {fileID: 2100000, guid: 7f8f0557e0af99c4db99a7db83eca13d, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_89
+    second: {fileID: 2100000, guid: dcce638ba32ac554d8330841fef2eab6, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_9
+    second: {fileID: 2100000, guid: 7166e4b16d8a4544295e4a18f5a6d8ad, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_90
+    second: {fileID: 2100000, guid: e8bc0171c0ba98c4eb96b350093674dc, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_91
+    second: {fileID: 2100000, guid: f0185ecbcdca3ac47bb3c3186b1e3ce6, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_92
+    second: {fileID: 2100000, guid: 39521e45cd61c004aab09e0d58e9cf52, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_93
+    second: {fileID: 2100000, guid: 8d8128ed18172dc41bd928b829d39e86, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_94
+    second: {fileID: 2100000, guid: aa81ffbfeb4c673468ccf24ae2508741, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_95
+    second: {fileID: 2100000, guid: 2ceb1231157acbb4499644e96c090b05, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_96
+    second: {fileID: 2100000, guid: 79b41d2b018289148817e175867bf94e, type: 2}
+  - first:
+      type: UnityEngine:Material
+      assembly: UnityEngine.CoreModule
+      name: material_041_97
+    second: {fileID: 2100000, guid: 795d58e34e78a384987326264a17fad4, type: 2}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_10_baseColor
+    second: {fileID: 2800000, guid: 693b97008021e5648918444c063ac218, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_11_baseColor
+    second: {fileID: 2800000, guid: 0bbd3066a8edd7246842ea6a789d38c8, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_12_baseColor
+    second: {fileID: 2800000, guid: 37672c758e1697f4fa0e9507c2992748, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_13_baseColor
+    second: {fileID: 2800000, guid: 179edbbb06a935d459bb6886f0dbf638, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_14_baseColor
+    second: {fileID: 2800000, guid: 9d099f91b721aa34c8733ecf6454d644, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_15_baseColor
+    second: {fileID: 2800000, guid: f75bab077f3b8064b886c01029536058, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_1_baseColor
+    second: {fileID: 2800000, guid: 56cb0395d4ef115479baf0215be35d45, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_2_baseColor
+    second: {fileID: 2800000, guid: 13e09ad37b4680a44bcaeae9a1b0e6c4, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_3_baseColor
+    second: {fileID: 2800000, guid: 300293d542efa6a4094f49c547887ecc, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_4_baseColor
+    second: {fileID: 2800000, guid: 72d20d4db8953c34abf13cc20a69dab8, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_53_baseColor
+    second: {fileID: 2800000, guid: f52bfbce1da3719429410e63422be0c4, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_54_baseColor
+    second: {fileID: 2800000, guid: 40989780a4ec2854f9a054d1063b89ca, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_55_baseColor
+    second: {fileID: 2800000, guid: 8e41565e9c9c03347b348322920b36e8, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_56_baseColor
+    second: {fileID: 2800000, guid: a49ae0b19a4a8ec478327e40905fa244, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_57_baseColor
+    second: {fileID: 2800000, guid: 0a2bb0af5169aeb47aa6c87022bef5c6, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_5_baseColor
+    second: {fileID: 2800000, guid: d392614c303c14749ba0a0c2358d8640, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_66_baseColor
+    second: {fileID: 2800000, guid: cde6f6923a3066c4b8b42fbe7b4804e9, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_67_baseColor
+    second: {fileID: 2800000, guid: a07c98f6af7338e4c874cf4282504c0e, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_68_baseColor
+    second: {fileID: 2800000, guid: 94bcb2bbfc878ed4bb7f9145d73bc9be, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_6_baseColor
+    second: {fileID: 2800000, guid: def8e989567518e42bc62e64635e07e6, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_73_baseColor
+    second: {fileID: 2800000, guid: 45405604338017b4691d2e4972e24b47, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_74_baseColor
+    second: {fileID: 2800000, guid: 13b1c77cff532734297e94e1da452459, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_75_baseColor
+    second: {fileID: 2800000, guid: b8e935d672ac8e6439f152d67f9af9c2, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_76_baseColor
+    second: {fileID: 2800000, guid: 45408d128d9e73649a3c238d1eb66312, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_7_baseColor
+    second: {fileID: 2800000, guid: c54780a714b98c542a58380130420d6c, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_86_baseColor
+    second: {fileID: 2800000, guid: 417a05584ac6b294697b133ac5f50d9c, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_8_baseColor
+    second: {fileID: 2800000, guid: 5ad5d2c40c7bd8e4eb799993c6a9b5c1, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_90_baseColor
+    second: {fileID: 2800000, guid: a36ffc30007ad134a8ec52757e829ab5, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_91_baseColor
+    second: {fileID: 2800000, guid: c71a3a78955f3aa4a985ed430d94cbd5, type: 3}
+  - first:
+      type: UnityEngine:Texture2D
+      assembly: UnityEngine.CoreModule
+      name: material_041_9_baseColor
+    second: {fileID: 2800000, guid: 47eaf761967718242b93fa39b926af16, type: 3}
+  materials:
+    materialImportMode: 2
+    materialName: 0
+    materialSearch: 1
+    materialLocation: 1
+    searchTexturesGlobally: 0
+  animations:
+    legacyGenerateAnimations: 4
+    bakeSimulation: 0
+    resampleCurves: 1
+    optimizeGameObjects: 0
+    removeConstantScaleCurves: 0
+    motionNodeName: 
+    animationImportErrors: 
+    animationImportWarnings: 
+    animationRetargetingWarnings: 
+    animationDoRetargetingWarnings: 0
+    importAnimatedCustomProperties: 0
+    importConstraints: 0
+    animationCompression: 1
+    animationRotationError: 0.5
+    animationPositionError: 0.5
+    animationScaleError: 0.5
+    animationWrapMode: 0
+    extraExposedTransformPaths: []
+    extraUserProperties: []
+    clipAnimations: []
+    isReadable: 0
+  meshes:
+    lODScreenPercentages: []
+    globalScale: 1
+    meshCompression: 0
+    addColliders: 0
+    useSRGBMaterialColor: 1
+    sortHierarchyByName: 1
+    preBakeConvexCollisionMesh: 0
+    preBakeTriangleCollisionMesh: 0
+    importPhysicalCameras: 1
+    importVisibility: 1
+    importBlendShapes: 1
+    importCameras: 1
+    importLights: 1
+    nodeNameCollisionStrategy: 1
+    fileIdsGeneration: 2
+    swapUVChannels: 0
+    generateSecondaryUV: 0
+    useFileUnits: 1
+    keepQuads: 0
+    weldVertices: 1
+    bakeAxisConversion: 0
+    preserveHierarchy: 0
+    skinWeightsMode: 0
+    maxBonesPerVertex: 4
+    minBoneWeight: 0.001
+    optimizeBones: 1
+    generateMeshLods: 0
+    meshLodGenerationFlags: 0
+    maximumMeshLod: -1
+    importUVs: -1
+    importVertexColors: 1
+    meshOptimizationFlags: -1
+    indexFormat: 0
+    secondaryUVAngleDistortion: 8
+    secondaryUVAreaDistortion: 15.000001
+    secondaryUVHardAngle: 88
+    secondaryUVMarginMethod: 1
+    secondaryUVMinLightmapResolution: 40
+    secondaryUVMinObjectScale: 1
+    secondaryUVPackMargin: 4
+    useFileScale: 1
+    strictVertexDataChecks: 0
+  tangentSpace:
+    normalSmoothAngle: 60
+    normalImportMode: 0
+    tangentImportMode: 3
+    normalCalculationMode: 4
+    legacyComputeAllNormalsFromSmoothingGroupsWhenMeshHasBlendShapes: 0
+    blendShapeNormalImportMode: 1
+    normalSmoothingSource: 0
+    calculateBlendshapeNormalsDeltaFromImportedNormals: 0
+  referencedClips: []
+  importAnimation: 1
+  humanDescription:
+    serializedVersion: 3
+    human: []
+    skeleton: []
+    armTwist: 0.5
+    foreArmTwist: 0.5
+    upperLegTwist: 0.5
+    legTwist: 0.5
+    armStretch: 0.05
+    legStretch: 0.05
+    feetSpacing: 0
+    globalScale: 1
+    rootMotionBoneName: 
+    hasTranslationDoF: 0
+    hasExtraRoot: 0
+    skeletonHasParents: 1
+  lastHumanDescriptionAvatarSource: {instanceID: 0}
+  autoGenerateAvatarMappingIfUnspecified: 1
+  animationType: 2
+  humanoidOversampling: 1
+  avatarSetup: 0
+  addHumanoidExtraRootOnlyWhenUsingAvatar: 1
+  importBlendShapeDeformPercent: 1
+  remapMaterialsIfMaterialImportModeIsNone: 0
+  additionalBone: 0
+  userData: 
+  assetBundleName: 
+  assetBundleVariant: 

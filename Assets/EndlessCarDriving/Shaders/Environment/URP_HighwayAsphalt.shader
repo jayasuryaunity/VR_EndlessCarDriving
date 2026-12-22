@@ -138,20 +138,31 @@ Shader "EndlessCarDriving/URP_HighwayAsphalt"
 
                 float fresnel = pow(1.0 - saturate(dot(N, V)), 4.6);
                 half3 envReflectCol = lerp(_ReflectTint.rgb, _EnvSkyHorizonColor.rgb, 0.55h);
-                half3 specCol = (half3)mainLight.color * spec + envReflectCol * (fresnel * lerp(0.08h, 0.22h, (half)smooth));
+                half3 specCol = (half3)mainLight.color * spec + envReflectCol * (fresnel * lerp(0.08h, 0.32h, (half)smooth));
+
+                // Zero-cost cinematic night streetlight pools (alternating cool cyan-ice LED & warm amber sodium)
+                float wx = IN.positionWS.x;
+                float lampPeriod = 30.0;
+                float lampSlot = floor(IN.positionWS.z / lampPeriod);
+                float lampZ = (frac(IN.positionWS.z / lampPeriod) - 0.5) * lampPeriod;
+                float sideMask = exp(-pow(abs(wx) - 8.5, 2.0) * 0.032) + exp(-wx * wx * 0.015) * 0.55;
+                float poolFalloff = exp(-(lampZ * lampZ) * 0.020) * saturate(sideMask);
+                float isAmberPool = step(0.55, frac(sin(lampSlot * 12.9898) * 43758.5453));
+                half3 poolTint = lerp(half3(0.14, 0.68, 0.94), half3(1.0, 0.62, 0.22), (half)isAmberPool);
+                float nightPoolMask = smoothstep(0.35, 0.95, _EnvNightFactor);
+                half3 streetPools = poolTint * (half)(poolFalloff * nightPoolMask * 0.42) * (albedo * 1.4h + (half3)fresnel * 0.55h);
 
                 // World-locked reflective Cat's-Eye lane studs every 10m
-                float wx = IN.positionWS.x;
                 float wzRepeat = frac(IN.positionWS.z * 0.1) * 10.0;
                 float studZ = 1.0 - smoothstep(0.05, 0.12, abs(wzRepeat - 5.0));
                 float dLane = min(min(abs(wx + 5.250), abs(wx - 0.0235)), abs(wx - 5.2965));
                 float whiteStud = (1.0 - smoothstep(0.04, 0.09, dLane)) * studZ;
                 float amberStud = (1.0 - smoothstep(0.04, 0.09, abs(wx + 10.58))) * studZ;
 
-                float studVis = lerp(0.28, 1.30, _EnvNightFactor) * _CatEyeIntensity;
+                float studVis = lerp(0.28, 1.45, _EnvNightFactor) * _CatEyeIntensity;
                 half3 catEyes = _CatEyeColor.rgb * (whiteStud * studVis) + half3(1.0, 0.68, 0.12) * (amberStud * studVis * 1.15);
 
-                half3 color = diffuse + specCol + catEyes;
+                half3 color = diffuse + specCol + streetPools + catEyes;
                 color = MixFog(color, IN.fogFactor);
                 return half4(color, 1.0);
             }

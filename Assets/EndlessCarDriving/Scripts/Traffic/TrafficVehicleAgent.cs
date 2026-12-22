@@ -81,6 +81,7 @@ namespace EndlessCarDriving.Traffic
         private float targetRollDeg;
         private float prevPlayerRelZ;
         private bool nearMissCheckedThisPass;
+        private bool overtakeCountedThisPass;
         private float collisionGraceUntil;
 
         public void ConfigureMetadata(
@@ -174,6 +175,7 @@ namespace EndlessCarDriving.Traffic
         public void ResetNearMissTracking()
         {
             nearMissCheckedThisPass = false;
+            overtakeCountedThisPass = false;
             prevPlayerRelZ = director != null ? director.GetPlayerZ() - PosZ : -100f;
         }
 
@@ -181,6 +183,7 @@ namespace EndlessCarDriving.Traffic
         {
             collisionGraceUntil = Time.time + 1.8f;
             nearMissCheckedThisPass = true;
+            overtakeCountedThisPass = true;
             // Brief flash of brake/hazard reaction on heavy bump
             if (!IsStoppedHazard && CurrentSpeedMs > 5f)
                 CurrentSpeedMs = Mathf.Max(4f, CurrentSpeedMs * 0.78f);
@@ -536,24 +539,30 @@ namespace EndlessCarDriving.Traffic
             float playerZ = director.GetPlayerZ();
             float relZ = playerZ - PosZ;
 
-            if (!nearMissCheckedThisPass && gm != null && gm.CurrentState == GameState.Playing)
+            if (gm != null && gm.CurrentState == GameState.Playing)
             {
                 if (Time.time > collisionGraceUntil && prevPlayerRelZ < 0f && relZ >= 0f)
                 {
-                    if (director.PlayerSpeedKmh >= 55f)
+                    float dx = Mathf.Abs(director.GetPlayerX() - PosX);
+                    float edgeGap = dx - (director.PlayerWidth * 0.5f + vehicleWidth * 0.5f);
+                    if (!overtakeCountedThisPass && edgeGap > 0.02f && director.PlayerSpeedKmh >= 25f)
                     {
-                        float dx = Mathf.Abs(director.GetPlayerX() - PosX);
-                        float edgeGap = dx - (director.PlayerWidth * 0.5f + vehicleWidth * 0.5f);
-                        if (edgeGap > 0.02f && edgeGap <= 2.35f)
-                        {
-                            nearMissCheckedThisPass = true;
-                            gm.RegisterNearMiss(250f);
-                        }
+                        overtakeCountedThisPass = true;
+                        gm.RegisterOvertake();
+                    }
+                    if (!nearMissCheckedThisPass && director.PlayerSpeedKmh >= 55f && edgeGap > 0.02f && edgeGap <= 2.35f)
+                    {
+                        nearMissCheckedThisPass = true;
+                        gm.RegisterNearMiss(250f);
                     }
                 }
             }
 
-            if (relZ < -12f) nearMissCheckedThisPass = false;
+            if (relZ < -12f)
+            {
+                nearMissCheckedThisPass = false;
+                overtakeCountedThisPass = false;
+            }
             prevPlayerRelZ = relZ;
         }
     }

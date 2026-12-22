@@ -123,7 +123,7 @@ namespace EndlessCarDriving.EditorTools
 
             CreateTMP(leftT, "ScoreLbl", "SCORE:", font, 32f, FontStyles.Bold,
                 new Color(0.68f, 0.78f, 0.88f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(-210f, 360f), new Vector2(540f, 46f));
-            var scoreVal = CreateTMP(leftT, "ScoreVal", "48,250 pts", font, 54f, FontStyles.Bold,
+            var scoreVal = CreateTMP(leftT, "ScoreVal", "0 pts", font, 54f, FontStyles.Bold,
                 new Color(0.98f, 0.78f, 0.30f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(-165f, 300f), new Vector2(630f, 68f));
 
             var hsBadge = CreateImage(leftT, "HighScoreBadge", highScorePill, Color.white, new Vector2(185f, 306f), new Vector2(215f, 64f));
@@ -134,30 +134,30 @@ namespace EndlessCarDriving.EditorTools
 
             CreateTMP(leftT, "DistLbl", "DISTANCE:", font, 32f, FontStyles.Bold,
                 new Color(0.68f, 0.78f, 0.88f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(-210f, 180f), new Vector2(540f, 46f));
-            var distVal = CreateTMP(leftT, "DistVal", "12.4 KM", font, 54f, FontStyles.Bold,
+            var distVal = CreateTMP(leftT, "DistVal", "0.0 KM", font, 54f, FontStyles.Bold,
                 new Color(0.95f, 0.98f, 1f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(-145f, 120f), new Vector2(670f, 68f));
 
             CreateImage(leftT, "Div_2", divSprite, new Color(0.55f, 0.85f, 1f, 0.35f), new Vector2(-60f, 58f), new Vector2(840f, 8f));
 
             CreateTMP(leftT, "NearMissLbl", "NEAR MISSES:", font, 32f, FontStyles.Bold,
                 new Color(0.68f, 0.78f, 0.88f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(-210f, 0f), new Vector2(540f, 46f));
-            var nmVal = CreateTMP(leftT, "NearMissVal", "42", font, 54f, FontStyles.Bold,
+            var nmVal = CreateTMP(leftT, "NearMissVal", "0", font, 54f, FontStyles.Bold,
                 new Color(0.95f, 0.98f, 1f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(-270f, -60f), new Vector2(420f, 68f));
-            var multVal = CreateTMP(leftT, "MultVal", "Multiplier: <color=#F7CA52>x3.5</color>", font, 35f, FontStyles.Bold,
+            var multVal = CreateTMP(leftT, "MultVal", "Multiplier: <color=#F7CA52>x1.0</color>", font, 35f, FontStyles.Bold,
                 new Color(0.75f, 0.84f, 0.92f, 1f), TextAlignmentOptions.MidlineRight, new Vector2(115f, -58f), new Vector2(360f, 54f));
 
             CreateImage(leftT, "Div_3", divSprite, new Color(0.55f, 0.85f, 1f, 0.35f), new Vector2(-60f, -122f), new Vector2(840f, 8f));
 
             CreateTMP(leftT, "TopSpdLbl", "TOP SPEED:", font, 32f, FontStyles.Bold,
                 new Color(0.68f, 0.78f, 0.88f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(-210f, -180f), new Vector2(540f, 46f));
-            var topSpdVal = CreateTMP(leftT, "TopSpdVal", "218 KM/H", font, 54f, FontStyles.Bold,
+            var topSpdVal = CreateTMP(leftT, "TopSpdVal", "0 KM/H", font, 54f, FontStyles.Bold,
                 new Color(0.95f, 0.98f, 1f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(-145f, -240f), new Vector2(670f, 68f));
 
             CreateImage(leftT, "Div_4", divSprite, new Color(0.55f, 0.85f, 1f, 0.35f), new Vector2(-60f, -302f), new Vector2(840f, 8f));
 
             CreateTMP(leftT, "BestRunLbl", "BEST RUN:", font, 32f, FontStyles.Bold,
                 new Color(0.68f, 0.78f, 0.88f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(-210f, -360f), new Vector2(540f, 46f));
-            var bestRunVal = CreateTMP(leftT, "BestRunVal", "15.1 KM", font, 54f, FontStyles.Bold,
+            var bestRunVal = CreateTMP(leftT, "BestRunVal", "0.0 KM", font, 54f, FontStyles.Bold,
                 new Color(0.95f, 0.98f, 1f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(-145f, -420f), new Vector2(670f, 68f));
 
             // 3. Populate RIGHT WING (XP & REWARDS) - shifted neatly inside visible right glass zone (-300..+490)
@@ -167,7 +167,7 @@ namespace EndlessCarDriving.EditorTools
             CreateImage(rightT, "HeaderDiv", divSprite, new Color(1f, 1f, 1f, 0.92f), new Vector2(75f, 430f), new Vector2(840f, 14f));
 
             CreateImage(rightT, "PlayerAvatar", avaSprite, Color.white, new Vector2(-235f, 290f), new Vector2(146f, 146f));
-            var rankTitle = CreateTMP(rightT, "RankTitleTxt", "<color=#F8B84E>LEVEL 14:</color> <color=#F2F7FC>SPEED DEMON</color>", font, 36f, FontStyles.Bold,
+            var rankTitle = CreateTMP(rightT, "RankTitleTxt", "<color=#F8B84E>LEVEL 1:</color> <color=#F2F7FC>ROOKIE DRIVER</color>", font, 36f, FontStyles.Bold,
                 Color.white, TextAlignmentOptions.MidlineLeft, new Vector2(190f, 336f), new Vector2(660f, 56f));
 
             var xpSegs = new Image[10];
@@ -179,17 +179,17 @@ namespace EndlessCarDriving.EditorTools
             xpBarRt.sizeDelta = new Vector2(100f, 40f);
             for (int s = 0; s < 10; s++)
             {
-                xpSegs[s] = CreateImage(xpBarRt, $"Seg_{s}", s < 8 ? segGold : segEmpty, Color.white, new Vector2(s * 62f, 0f), new Vector2(68f, 32f));
+                xpSegs[s] = CreateImage(xpBarRt, $"Seg_{s}", segEmpty, Color.white, new Vector2(s * 62f, 0f), new Vector2(68f, 32f));
             }
 
-            var xpDetail = CreateTMP(rightT, "XpDetailTxt", "<color=#F7CA52>+1,250 XP</color> <color=#9CC2DE>• 85% to Level 15</color>", font, 30f, FontStyles.Bold,
+            var xpDetail = CreateTMP(rightT, "XpDetailTxt", "<color=#F7CA52>+0 XP</color> <color=#9CC2DE>• 0% to Level 2</color>", font, 30f, FontStyles.Bold,
                 Color.white, TextAlignmentOptions.MidlineLeft, new Vector2(190f, 218f), new Vector2(660f, 46f));
 
             CreateImage(rightT, "Div_R1", divSprite, new Color(0.55f, 0.85f, 1f, 0.35f), new Vector2(75f, 146f), new Vector2(840f, 8f));
 
             CreateTMP(rightT, "CreditsLbl", "CREDITS EARNED:", font, 32f, FontStyles.Bold,
                 new Color(0.68f, 0.78f, 0.88f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(-15f, 84f), new Vector2(560f, 46f));
-            var creditsVal = CreateTMP(rightT, "CreditsVal", "+1,420 CR", font, 58f, FontStyles.Bold,
+            var creditsVal = CreateTMP(rightT, "CreditsVal", "+0 CR", font, 58f, FontStyles.Bold,
                 new Color(0.98f, 0.78f, 0.30f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(35f, 16f), new Vector2(660f, 70f));
 
             CreateImage(rightT, "Div_R2", divSprite, new Color(0.55f, 0.85f, 1f, 0.35f), new Vector2(75f, -52f), new Vector2(840f, 8f));
@@ -200,14 +200,14 @@ namespace EndlessCarDriving.EditorTools
             var q1Dot = CreateImage(rightT, "Q1Dot", cyanDot, Color.white, new Vector2(-280f, -190f), new Vector2(28f, 28f));
             CreateTMP(rightT, "Q1Title", "Overtake 15 Cars", font, 35f, FontStyles.Bold,
                 new Color(0.95f, 0.98f, 1f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(125f, -190f), new Vector2(760f, 48f));
-            var q1Status = CreateTMP(rightT, "Q1Status", "[15/15] - COMPLETED! (+500 XP)", font, 29f, FontStyles.Bold,
-                new Color(0.96f, 0.78f, 0.30f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(145f, -242f), new Vector2(760f, 44f));
+            var q1Status = CreateTMP(rightT, "Q1Status", "[0/15] - IN PROGRESS (+500 XP)", font, 29f, FontStyles.Bold,
+                new Color(0.56f, 0.87f, 0.98f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(145f, -242f), new Vector2(760f, 44f));
 
             var q2Dot = CreateImage(rightT, "Q2Dot", cyanDot, Color.white, new Vector2(-280f, -326f), new Vector2(28f, 28f));
             CreateTMP(rightT, "Q2Title", "Drive 5,000m", font, 35f, FontStyles.Bold,
                 new Color(0.95f, 0.98f, 1f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(125f, -326f), new Vector2(760f, 48f));
-            var q2Status = CreateTMP(rightT, "Q2Status", "[5,000m] - COMPLETED! (+500 XP)", font, 29f, FontStyles.Bold,
-                new Color(0.96f, 0.78f, 0.30f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(145f, -378f), new Vector2(760f, 44f));
+            var q2Status = CreateTMP(rightT, "Q2Status", "[0m / 5,000m] - IN PROGRESS (+500 XP)", font, 29f, FontStyles.Bold,
+                new Color(0.56f, 0.87f, 0.98f, 1f), TextAlignmentOptions.MidlineLeft, new Vector2(145f, -378f), new Vector2(760f, 44f));
 
             // 4. Populate CENTER CANVAS (Banner + RETRY RUN + QUIT TO MENU + Hint)
             var cenT = centerCanvas.transform;
