@@ -389,6 +389,16 @@ namespace EndlessCarDriving.Core
 
         public void ApplyEnvironmentLighting()
         {
+            var envDir = Environment.HorizonEnvironmentDirector.Instance;
+            if (envDir == null)
+                envDir = FindAnyObjectByType<Environment.HorizonEnvironmentDirector>();
+
+            if (envDir != null)
+            {
+                envDir.ApplyTimeOfDay(timeOfDay);
+                return;
+            }
+
             if (cachedSunLight == null)
             {
                 foreach (var l in FindObjectsByType<Light>())
@@ -401,34 +411,46 @@ namespace EndlessCarDriving.Core
             {
                 if (cachedSunLight != null)
                 {
-                    cachedSunLight.transform.rotation = Quaternion.Euler(14f, -25f, 0f);
-                    cachedSunLight.color = new Color(1.0f, 0.72f, 0.45f);
-                    cachedSunLight.intensity = 1.45f;
+                    cachedSunLight.useColorTemperature = false;
+                    cachedSunLight.transform.rotation = Quaternion.Euler(13f, -24f, 0f);
+                    cachedSunLight.color = new Color(1.0f, 0.66f, 0.34f);
+                    cachedSunLight.intensity = 1.55f;
                 }
                 RenderSettings.ambientLight = new Color(0.32f, 0.25f, 0.30f);
-                RenderSettings.fogColor = new Color(0.55f, 0.42f, 0.38f);
+                RenderSettings.fog = true;
+                RenderSettings.fogMode = FogMode.ExponentialSquared;
+                RenderSettings.fogColor = new Color(0.78f, 0.49f, 0.39f);
+                RenderSettings.fogDensity = 0.00115f;
             }
             else if (timeOfDay == TimeOfDayMode.Night)
             {
                 if (cachedSunLight != null)
                 {
-                    cachedSunLight.transform.rotation = Quaternion.Euler(28f, -40f, 0f);
-                    cachedSunLight.color = new Color(0.45f, 0.62f, 0.95f);
-                    cachedSunLight.intensity = 0.45f;
+                    cachedSunLight.useColorTemperature = false;
+                    cachedSunLight.transform.rotation = Quaternion.Euler(26f, -38f, 0f);
+                    cachedSunLight.color = new Color(0.52f, 0.68f, 0.98f);
+                    cachedSunLight.intensity = 0.68f;
                 }
-                RenderSettings.ambientLight = new Color(0.08f, 0.12f, 0.22f);
-                RenderSettings.fogColor = new Color(0.05f, 0.08f, 0.16f);
+                RenderSettings.ambientLight = new Color(0.12f, 0.16f, 0.28f);
+                RenderSettings.fog = true;
+                RenderSettings.fogMode = FogMode.ExponentialSquared;
+                RenderSettings.fogColor = new Color(0.09f, 0.11f, 0.24f);
+                RenderSettings.fogDensity = 0.00128f;
             }
             else
             {
                 if (cachedSunLight != null)
                 {
-                    cachedSunLight.transform.rotation = Quaternion.Euler(52f, -30f, 0f);
-                    cachedSunLight.color = new Color(1.0f, 0.97f, 0.92f);
-                    cachedSunLight.intensity = 1.8f;
+                    cachedSunLight.useColorTemperature = false;
+                    cachedSunLight.transform.rotation = Quaternion.Euler(44f, -34f, 0f);
+                    cachedSunLight.color = new Color(1.0f, 0.96f, 0.89f);
+                    cachedSunLight.intensity = 1.85f;
                 }
                 RenderSettings.ambientLight = new Color(0.42f, 0.48f, 0.56f);
-                RenderSettings.fogColor = new Color(0.68f, 0.78f, 0.88f);
+                RenderSettings.fog = true;
+                RenderSettings.fogMode = FogMode.ExponentialSquared;
+                RenderSettings.fogColor = new Color(0.72f, 0.86f, 0.97f);
+                RenderSettings.fogDensity = 0.00095f;
             }
         }
 

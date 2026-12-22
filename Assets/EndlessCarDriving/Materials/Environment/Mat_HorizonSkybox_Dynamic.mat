@@ -1,0 +1,52 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!21 &2100000
+Material:
+  serializedVersion: 8
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_Name: Mat_HorizonSkybox_Dynamic
+  m_Shader: {fileID: 4800000, guid: 1ec0c984d39609049896befc9a850109, type: 3}
+  m_Parent: {fileID: 0}
+  m_ModifiedSerializedProperties: 0
+  m_ValidKeywords: []
+  m_InvalidKeywords: []
+  m_LightmapFlags: 4
+  m_EnableInstancingVariants: 0
+  m_DoubleSidedGI: 0
+  m_CustomRenderQueue: -1
+  stringTagMap: {}
+  disabledShaderPasses: []
+  m_LockedProperties: 
+  m_SavedProperties:
+    serializedVersion: 3
+    m_TexEnvs:
+    - _CloudTex:
+        m_Texture: {fileID: 2800000, guid: abfe80777239a0b4caf3ba638a83eaa1, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    m_Ints: []
+    m_Floats:
+    - _CityGlowStrength: 0.34
+    - _CloudCoverage: 0.55
+    - _CloudSoftness: 0.24
+    - _CloudSpeed: 0.0032
+    - _NightFactor: 0.55
+    - _StarIntensity: 0.18
+    - _SunGlowIntensity: 0.85
+    - _SunGlowPower: 14
+    - _SunSize: 0.022
+    m_Colors:
+    - _CityHorizonGlow: {r: 1, g: 0.44, b: 0.2, a: 1}
+    - _CloudColorLit: {r: 1, g: 0.76, b: 0.48, a: 1}
+    - _CloudColorShadow: {r: 0.42, g: 0.25, b: 0.39, a: 1}
+    - _GroundColor: {r: 0.28, g: 0.18, b: 0.24, a: 1}
+    - _HorizonColor: {r: 0.99, g: 0.56, b: 0.29, a: 1}
+    - _MidSkyColor: {r: 0.62, g: 0.34, b: 0.48, a: 1}
+    - _SunColor: {r: 1, g: 0.66, b: 0.34, a: 1}
+    - _SunDir: {r: -0.36772412, g: 0.19080901, b: 0.91014886, a: 0}
+    - _ZenithColor: {r: 0.14, g: 0.18, b: 0.44, a: 1}
+  m_BuildTextureStacks: []
+  m_AllowLocking: 1

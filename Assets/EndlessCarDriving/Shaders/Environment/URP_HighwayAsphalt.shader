@@ -1,0 +1,161 @@
+Shader "EndlessCarDriving/URP_HighwayAsphalt"
+{
+    Properties
+    {
+        _BaseMap ("Asphalt & Markings Albedo", 2D) = "gray" {}
+        _BumpMap ("Macro Road Normal Map", 2D) = "bump" {}
+        [NoScaleOffset] _DetailBumpMap ("Micro Granite Detail Normal", 2D) = "bump" {}
+        _BumpScale ("Macro Normal Strength", Range(0.0, 2.5)) = 0.85
+        _DetailBumpScale ("Micro Detail Normal Strength", Range(0.0, 2.5)) = 1.45
+        _DetailTiling ("Micro Detail World Tiling", Float) = 0.42
+        _BaseColor ("Asphalt Tint", Color) = (1.0, 1.0, 1.0, 1.0)
+        _Smoothness ("Dry Asphalt Sheen", Range(0.05, 0.9)) = 0.30
+        _WetNightSmoothness ("Night/Wet Sheen Boost", Range(0.0, 0.5)) = 0.24
+        _ReflectTint ("Sky Fresnel Reflect Tint", Color) = (0.55, 0.72, 0.95, 1.0)
+        _CatEyeColor ("Reflector Stud Color", Color) = (1.0, 0.92, 0.72, 1.0)
+        _CatEyeIntensity ("Reflector Stud Brightness", Range(0.0, 3.0)) = 1.35
+    }
+
+    SubShader
+    {
+        Tags
+        {
+            "RenderType" = "Opaque"
+            "Queue" = "Geometry"
+            "RenderPipeline" = "UniversalPipeline"
+        }
+
+        Pass
+        {
+            Name "HighwayAsphaltForward"
+            Tags { "LightMode" = "UniversalForward" }
+            Cull Back
+            ZWrite On
+            ZTest LEqual
+
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_instancing
+            #pragma multi_compile_fog
+            #pragma multi_compile _ _MAIN_LIGHT_SHADOWS _MAIN_LIGHT_SHADOWS_CASCADE
+
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+
+            struct Attributes
+            {
+                float4 positionOS : POSITION;
+                float3 normalOS   : NORMAL;
+                float4 tangentOS  : TANGENT;
+                float2 uv         : TEXCOORD0;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+
+            struct Varyings
+            {
+                float4 positionCS : SV_POSITION;
+                float2 uv         : TEXCOORD0;
+                float3 positionWS : TEXCOORD1;
+                float3 normalWS   : TEXCOORD2;
+                float3 tangentWS  : TEXCOORD3;
+                float3 bitangentWS: TEXCOORD4;
+                float  fogFactor  : TEXCOORD5;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+                UNITY_VERTEX_OUTPUT_STEREO
+            };
+
+            TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
+            TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);
+            TEXTURE2D(_DetailBumpMap); SAMPLER(sampler_DetailBumpMap);
+
+            CBUFFER_START(UnityPerMaterial)
+                float4 _BaseMap_ST;
+                half4 _BaseColor;
+                float _BumpScale;
+                float _DetailBumpScale;
+                float _DetailTiling;
+                float _Smoothness;
+                float _WetNightSmoothness;
+                half4 _ReflectTint;
+                half4 _CatEyeColor;
+                float _CatEyeIntensity;
+            CBUFFER_END
+
+            float _EnvNightFactor;
+            half4 _EnvSkyHorizonColor;
+
+            Varyings vert(Attributes IN)
+            {
+                Varyings OUT;
+                UNITY_SETUP_INSTANCE_ID(IN);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(OUT);
+
+                VertexPositionInputs posInputs = GetVertexPositionInputs(IN.positionOS.xyz);
+                VertexNormalInputs normInputs = GetVertexNormalInputs(IN.normalOS, IN.tangentOS);
+
+                OUT.positionCS = posInputs.positionCS;
+                OUT.positionWS = posInputs.positionWS;
+                OUT.normalWS = normInputs.normalWS;
+                OUT.tangentWS = normInputs.tangentWS;
+                OUT.bitangentWS = normInputs.bitangentWS;
+                OUT.uv = TRANSFORM_TEX(IN.uv, _BaseMap);
+                OUT.fogFactor = ComputeFogFactor(posInputs.positionCS.z);
+                return OUT;
+            }
+
+            half4 frag(Varyings IN) : SV_Target
+            {
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(IN);
+
+                float2 baseUV = float2((IN.positionWS.x + 12.0) * (1.0 / 24.0), IN.positionWS.z * 0.05);
+                half3 texAlbedo = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, baseUV).rgb * _BaseColor.rgb;
+
+                float paintMask = smoothstep(0.32, 0.52, max(texAlbedo.r, texAlbedo.b));
+                half3 albedo = lerp(texAlbedo * 0.88h, texAlbedo * 1.14h, (half)paintMask);
+
+                // Dual-scale crushed granite detail normal + macro road normal
+                float3 tMacro = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, baseUV), _BumpScale * (1.0 - paintMask * 0.65));
+                float3 tDetail = UnpackNormalScale(SAMPLE_TEXTURE2D(_DetailBumpMap, sampler_DetailBumpMap, IN.positionWS.xz * _DetailTiling), _DetailBumpScale * (1.0 - paintMask * 0.55));
+                float3 tCombined = normalize(float3(tMacro.xy + tDetail.xy, tMacro.z * tDetail.z));
+
+                float3x3 tbn = float3x3(normalize(IN.tangentWS), normalize(IN.bitangentWS), normalize(IN.normalWS));
+                float3 N = normalize(mul(tCombined, tbn));
+                float3 V = normalize(GetWorldSpaceViewDir(IN.positionWS));
+
+                Light mainLight = GetMainLight(TransformWorldToShadowCoord(IN.positionWS));
+                float3 L = normalize(mainLight.direction);
+                float3 H = normalize(L + V);
+
+                float ndotl = saturate(dot(N, L));
+                half3 ambient = lerp(half3(0.28, 0.30, 0.34), SampleSH(N) * 0.65h + _EnvSkyHorizonColor.rgb * 0.25h, 0.55h);
+                half3 diffuse = albedo * (ambient + (half3)mainLight.color * (ndotl * 0.78h * mainLight.shadowAttenuation));
+
+                // Dark tire-wear groove polish creates subtle longitudinal roughness realism
+                float smooth = saturate(_Smoothness + _WetNightSmoothness * _EnvNightFactor);
+                float specPow = lerp(28.0, 128.0, smooth);
+                float spec = pow(saturate(dot(N, H)), specPow) * lerp(0.18, 0.52, smooth) * mainLight.shadowAttenuation;
+
+                float fresnel = pow(1.0 - saturate(dot(N, V)), 4.6);
+                half3 envReflectCol = lerp(_ReflectTint.rgb, _EnvSkyHorizonColor.rgb, 0.55h);
+                half3 specCol = (half3)mainLight.color * spec + envReflectCol * (fresnel * lerp(0.08h, 0.22h, (half)smooth));
+
+                // World-locked reflective Cat's-Eye lane studs every 10m
+                float wx = IN.positionWS.x;
+                float wzRepeat = frac(IN.positionWS.z * 0.1) * 10.0;
+                float studZ = 1.0 - smoothstep(0.05, 0.12, abs(wzRepeat - 5.0));
+                float dLane = min(min(abs(wx + 5.250), abs(wx - 0.0235)), abs(wx - 5.2965));
+                float whiteStud = (1.0 - smoothstep(0.04, 0.09, dLane)) * studZ;
+                float amberStud = (1.0 - smoothstep(0.04, 0.09, abs(wx + 10.58))) * studZ;
+
+                float studVis = lerp(0.28, 1.30, _EnvNightFactor) * _CatEyeIntensity;
+                half3 catEyes = _CatEyeColor.rgb * (whiteStud * studVis) + half3(1.0, 0.68, 0.12) * (amberStud * studVis * 1.15);
+
+                half3 color = diffuse + specCol + catEyes;
+                color = MixFog(color, IN.fogFactor);
+                return half4(color, 1.0);
+            }
+            ENDHLSL
+        }
+    }
+}
