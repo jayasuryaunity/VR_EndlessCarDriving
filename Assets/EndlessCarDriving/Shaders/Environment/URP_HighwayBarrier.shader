@@ -66,6 +66,7 @@ Shader "EndlessCarDriving/URP_HighwayBarrier"
             CBUFFER_END
 
             half4 _EnvSkyHorizonColor;
+            float4 _EnvTunnelBounds; // x = minZ, y = maxZ, z = fadeMeters, w = active(0/1)
 
             Varyings vert(Attributes IN)
             {
@@ -108,7 +109,19 @@ Shader "EndlessCarDriving/URP_HighwayBarrier"
                 float spec = pow(saturate(dot(N, H)), 24.0) * _Smoothness;
                 col += (half3)mainLight.color * (half)spec;
 
-                col = MixFog(col, IN.fogFactor);
+                float tunnelMask = smoothstep(0.0, _EnvTunnelBounds.z, IN.positionWS.z - _EnvTunnelBounds.x)
+                                 * smoothstep(0.0, _EnvTunnelBounds.z, _EnvTunnelBounds.y - IN.positionWS.z)
+                                 * _EnvTunnelBounds.w;
+                if (tunnelMask > 0.001)
+                {
+                    float dzT = (frac(IN.positionWS.z * 0.1) - 0.5) * 10.0;
+                    float coveGlow = 0.08 + 0.18 * exp(-dzT * dzT * 0.024);
+                    half3 tCol = texCol * (half3(0.08h, 0.09h, 0.11h) + half3(1.0h, 0.88h, 0.70h) * (half)coveGlow);
+                    col = lerp(col, tCol, (half)tunnelMask);
+                }
+
+                half3 tunFogCol = lerp(unity_FogColor.rgb, half3(0.10h, 0.095h, 0.09h), (half)tunnelMask);
+                col = MixFogColor(col, tunFogCol, IN.fogFactor);
                 return half4(col, 1.0);
             }
             ENDHLSL

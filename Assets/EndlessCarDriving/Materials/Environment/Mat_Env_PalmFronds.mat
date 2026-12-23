@@ -8,10 +8,12 @@ Material:
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
   m_Name: Mat_Env_PalmFronds
-  m_Shader: {fileID: 4800000, guid: 0774b43e18f94a94bac2ee78db174509, type: 3}
+  m_Shader: {fileID: 4800000, guid: 650dd3ce79d3ac749a2161a16038fba6, type: 3}
   m_Parent: {fileID: 0}
   m_ModifiedSerializedProperties: 0
-  m_ValidKeywords: []
+  m_ValidKeywords:
+  - _ALPHATEST_ON
+  - _NORMALMAP
   m_InvalidKeywords: []
   m_LightmapFlags: 4
   m_EnableInstancingVariants: 1
@@ -35,13 +37,19 @@ Material:
     m_Floats:
     - _AlphaClip: 1
     - _AtmosphereBlend: 0
-    - _BumpScale: 1.15
+    - _BumpScale: 0.45
+    - _CanopySmoothness: 0.52
+    - _Cull: 0
     - _CullMode: 0
     - _Cutoff: 0.34
-    - _Smoothness: 0.22
-    - _SubsurfaceStrength: 0.65
+    - _EdgeSoftness: 0.62
+    - _MipBiasClose: 0.15
+    - _MipBiasFar: 0.85
+    - _NightDim: 0.62
+    - _Smoothness: 0.12
+    - _SubsurfaceStrength: 0.36
     - _UseWorldXZUV: 0
-    - _WindStrength: 0.11
+    - _WindStrength: 0.028
     m_Colors:
     - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
     - _EmissiveTint: {r: 0, g: 0, b: 0, a: 1}

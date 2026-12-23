@@ -212,6 +212,7 @@ namespace EndlessCarDriving.Core
 
         private void Start()
         {
+            ConfigureQuestPerformance();
             ApplyEnvironmentLighting();
             OnCarColorChanged?.Invoke(selectedCarColor);
             OnProgressionUpdated?.Invoke();
@@ -556,23 +557,43 @@ namespace EndlessCarDriving.Core
 
             if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset urpAsset)
             {
+                urpAsset.renderScale = 1.0f;
                 urpAsset.msaaSampleCount = 4;
                 urpAsset.supportsHDR = false;
+                urpAsset.shadowCascadeCount = 1; // Single cascade within 24m halves shadow-pass cost cleanly
+                urpAsset.shadowDistance = 24f;
+            }
+
+            foreach (var cam in Camera.allCameras)
+            {
+                if (cam == null) continue;
+                string camName = cam.name;
+                if (camName == "CenterEyeAnchor" || camName == "LeftEyeAnchor" || camName == "RightEyeAnchor")
+                {
+                    cam.allowMSAA = true;
+                    cam.allowHDR = false;
+                    var uac = cam.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
+                    if (uac != null)
+                    {
+                        // Hardware 4x MSAA + lightweight SMAA Low (Bloom remains OFF) gives silky edges at high VR FPS
+                        uac.renderPostProcessing = true;
+                        uac.antialiasing = UnityEngine.Rendering.Universal.AntialiasingMode.SubpixelMorphologicalAntiAliasing;
+                        uac.antialiasingQuality = UnityEngine.Rendering.Universal.AntialiasingQuality.Low;
+                    }
+                }
             }
 
             try
             {
+                // Low foveation preserves crisp cockpit gauges/steering & overhead without top/bottom pixelation
+                OVRManager.foveatedRenderingLevel = OVRManager.FoveatedRenderingLevel.Low;
+                OVRManager.useDynamicFoveatedRendering = false;
                 if (OVRManager.isHmdPresent)
                 {
-                    OVRManager.foveatedRenderingLevel = OVRManager.FoveatedRenderingLevel.Low;
-                    OVRManager.useDynamicFoveatedRendering = false;
                     OVRManager.suggestedCpuPerfLevel = OVRManager.ProcessorPerformanceLevel.SustainedHigh;
                     OVRManager.suggestedGpuPerfLevel = OVRManager.ProcessorPerformanceLevel.SustainedHigh;
 
-                    var hs = OVRManager.systemHeadsetType;
-                    bool quest3Class = hs == OVRManager.SystemHeadsetType.Meta_Quest_3 ||
-                                       hs == OVRManager.SystemHeadsetType.Meta_Quest_3S;
-                    UnityEngine.XR.XRSettings.eyeTextureResolutionScale = quest3Class ? 1.12f : 1.0f;
+                    UnityEngine.XR.XRSettings.eyeTextureResolutionScale = 1.0f;
 
                     var disp = OVRManager.display;
                     if (disp != null)

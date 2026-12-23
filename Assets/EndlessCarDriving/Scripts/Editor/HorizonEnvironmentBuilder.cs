@@ -387,17 +387,15 @@ namespace EndlessCarDriving.EditorTools
 
             soBio.FindProperty("concreteStructMaterial").objectReferenceValue = landmarkLib.matConcreteStruct;
             soBio.FindProperty("bridgeSteelMaterial").objectReferenceValue = landmarkLib.matSteelRedOrange;
-            soBio.FindProperty("tunnelOrangeStripeMaterial").objectReferenceValue = landmarkLib.matOrangeStripe;
-            soBio.FindProperty("tunnelAmberLEDMaterial").objectReferenceValue = landmarkLib.matAmberLED;
-            soBio.FindProperty("tunnelCyanLEDMaterial").objectReferenceValue = landmarkLib.matCyanLED;
-            soBio.FindProperty("tunnelExitLEDMaterial").objectReferenceValue = landmarkLib.matGreenExitLED;
+            SetObjArray(soBio.FindProperty("downloadedTunnelMaterials"), landmarkLib.downloadedTunnelMaterials);
             soBio.FindProperty("bridgeDeckApronMesh").objectReferenceValue = landmarkLib.bridgeDeckApronMesh;
             soBio.FindProperty("bridgeTowerMesh").objectReferenceValue = landmarkLib.bridgeTowerMesh;
             soBio.FindProperty("bridgeCableEntryMesh").objectReferenceValue = landmarkLib.bridgeCableEntryMesh;
             soBio.FindProperty("bridgeCableCenterMesh").objectReferenceValue = landmarkLib.bridgeCableCenterMesh;
             soBio.FindProperty("bridgeCableExitMesh").objectReferenceValue = landmarkLib.bridgeCableExitMesh;
             soBio.FindProperty("tunnelSegmentMesh").objectReferenceValue = landmarkLib.tunnelSegmentMesh;
-            soBio.FindProperty("tunnelPortalMesh").objectReferenceValue = landmarkLib.tunnelPortalMesh;
+            soBio.FindProperty("tunnelFanMesh").objectReferenceValue = landmarkLib.tunnelFanMesh;
+            soBio.FindProperty("tunnelFanMaterial").objectReferenceValue = landmarkLib.tunnelFanMaterial;
             soBio.FindProperty("flyoverInterchangeMesh").objectReferenceValue = landmarkLib.flyoverInterchangeMesh;
             soBio.ApplyModifiedPropertiesWithoutUndo();
 
@@ -1084,7 +1082,7 @@ namespace EndlessCarDriving.EditorTools
             return mb.ToMesh("Mesh_Env_HighwayGantrySign");
         }
 
-        private static Mesh BuildSculptedRoadsideTerrainMesh(float lengthMeters)
+        public static Mesh BuildSculptedRoadsideTerrainMesh(float lengthMeters)
         {
             var mb = new MeshBuilder();
             Color colGrass = new Color(0.92f, 0.96f, 0.88f, 0f);
@@ -1422,20 +1420,35 @@ namespace EndlessCarDriving.EditorTools
 
         private static Material CreateCutoutFoliageMaterial(string path, string albedoName, string normalName, float cutoff, float wind, float sss)
         {
-            Material mat = CreateOrUpdateMat(path, "EndlessCarDriving/URP_EnvFoliageMountain");
-            mat.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/{albedoName}"));
+            Shader realisticSh = Shader.Find("EndlessCarDriving/URP_EnvFoliageRealistic");
+            Material mat = CreateOrUpdateMat(path, realisticSh != null ? "EndlessCarDriving/URP_EnvFoliageRealistic" : "EndlessCarDriving/URP_EnvFoliageMountain");
+            string albedoPath = $"{TexDir}/{albedoName}";
+            var imp = AssetImporter.GetAtPath(albedoPath) as TextureImporter;
+            if (imp != null && (!imp.mipMapsPreserveCoverage || imp.anisoLevel < 8 || imp.filterMode != FilterMode.Trilinear))
+            {
+                imp.filterMode = FilterMode.Trilinear;
+                imp.anisoLevel = 8;
+                imp.mipMapsPreserveCoverage = true;
+                imp.alphaTestReferenceValue = cutoff;
+                imp.SaveAndReimport();
+            }
+            mat.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>(albedoPath));
             mat.SetTexture("_BumpMap", AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/{normalName}"));
-            mat.SetFloat("_BumpScale", 1.15f);
-            mat.SetVector("_UVScale", new Vector4(1f, 1f, 0f, 0f));
-            mat.SetFloat("_UseWorldXZUV", 0f);
+            mat.SetFloat("_BumpScale", 0.45f);
             mat.SetColor("_BaseColor", Color.white);
             mat.SetFloat("_AlphaClip", 1f);
             mat.SetFloat("_Cutoff", cutoff);
-            mat.SetFloat("_CullMode", 0f); // Double-sided cutout botanical needles & fronds
-            mat.SetFloat("_Smoothness", 0.22f);
-            mat.SetFloat("_WindStrength", wind);
+            if (mat.HasProperty("_Cull")) mat.SetFloat("_Cull", 0f);
+            if (mat.HasProperty("_CullMode")) mat.SetFloat("_CullMode", 0f);
+            if (mat.HasProperty("_EdgeSoftness")) mat.SetFloat("_EdgeSoftness", 0.62f);
+            if (mat.HasProperty("_CanopySmoothness")) mat.SetFloat("_CanopySmoothness", 0.56f);
+            if (mat.HasProperty("_MipBiasClose")) mat.SetFloat("_MipBiasClose", 0.15f);
+            if (mat.HasProperty("_MipBiasFar")) mat.SetFloat("_MipBiasFar", 0.85f);
+            mat.SetFloat("_Smoothness", 0.10f);
+            mat.SetFloat("_WindStrength", Mathf.Min(wind, 0.03f));
             mat.SetFloat("_SubsurfaceStrength", sss);
-            mat.SetFloat("_AtmosphereBlend", 0f);
+            mat.EnableKeyword("_ALPHATEST_ON");
+            mat.EnableKeyword("_NORMALMAP");
             mat.enableInstancing = true;
             EditorUtility.SetDirty(mat);
             return mat;

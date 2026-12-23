@@ -72,6 +72,7 @@ Shader "EndlessCarDriving/URP_EnvFoliageMountain"
 
             CBUFFER_START(UnityPerMaterial)
                 float4 _BaseMap_ST;
+                float4 _BaseMap_TexelSize;
                 float _BumpScale;
                 float4 _UVScale;
                 float _UseWorldXZUV;
@@ -119,12 +120,29 @@ Shader "EndlessCarDriving/URP_EnvFoliageMountain"
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(IN);
 
                 float2 sampleUV = _UseWorldXZUV > 0.5 ? (IN.positionWS.xz * _UVScale.xy) : (IN.uv * _UVScale.xy);
-                half4 texSample = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, sampleUV);
+                float camDist = length(IN.positionWS - _WorldSpaceCameraPos);
+                float distT = saturate((camDist - 12.0) / 70.0);
+                float mipBias = (_AlphaClip > 0.5) ? lerp(0.15, 0.85, distT) : 0.0;
+                half4 texSample = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, sampleUV, mipBias);
+
+                half outAlpha = 1.0h;
                 if (_AlphaClip > 0.5)
-                    clip(texSample.a - _Cutoff);
+                {
+                    float2 stepUV = max(_BaseMap_TexelSize.xy, float2(0.0005, 0.0005)) * 1.15;
+                    half aN = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, sampleUV + float2(0.0,  stepUV.y), mipBias).a;
+                    half aS = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, sampleUV + float2(0.0, -stepUV.y), mipBias).a;
+                    half aE = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, sampleUV + float2( stepUV.x, 0.0), mipBias).a;
+                    half aW = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, sampleUV + float2(-stepUV.x, 0.0), mipBias).a;
+                    float softAlpha = (float)texSample.a * 0.52 + ((float)aN + (float)aS + (float)aE + (float)aW) * 0.12;
+                    float dynCutoff = lerp(_Cutoff, _Cutoff * 0.72, distT);
+                    float fw = clamp(fwidth(softAlpha) * 1.15 + 0.08 + distT * 0.10, 0.055, 0.32);
+                    float aaAlpha = saturate((softAlpha - dynCutoff) / fw + 0.5);
+                    clip(aaAlpha - 0.02);
+                    outAlpha = (half)aaAlpha;
+                }
 
                 float3 geoN = normalize(IN.normalWS) * (facing >= 0.0 ? 1.0 : -1.0);
-                float3 tNorm = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, sampleUV), _BumpScale);
+                float3 tNorm = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, sampleUV), _BumpScale * (_AlphaClip > 0.5 ? (1.0 - distT) : 1.0));
                 float3 upRef = abs(geoN.y) < 0.9 ? float3(0, 1, 0) : float3(0, 0, 1);
                 float3 T = normalize(cross(upRef, geoN));
                 float3 B = cross(geoN, T);
@@ -147,14 +165,18 @@ Shader "EndlessCarDriving/URP_EnvFoliageMountain"
                     lit += albedo * (half3)mainLight.color * (half)sss;
                 }
 
-                float spec = pow(saturate(dot(N, H)), lerp(10.0, 48.0, _Smoothness)) * _Smoothness * 0.35;
+                float3 dndx = ddx(N);
+                float3 dndy = ddy(N);
+                float variance = saturate((dot(dndx, dndx) + dot(dndy, dndy)) * 0.65);
+                float effSmooth = _Smoothness * (1.0 - variance);
+                float spec = pow(saturate(dot(N, H)), lerp(10.0, 36.0, effSmooth)) * effSmooth * (_AlphaClip > 0.5 ? 0.08 : 0.35);
                 lit += (half3)mainLight.color * (half)spec;
 
                 lit = lerp(lit, _EnvSkyHorizonColor.rgb, (half)_AtmosphereBlend);
                 lit += _EmissiveTint.rgb * (half)lerp(0.15, 1.0, _EnvNightFactor);
 
                 lit = MixFog(lit, IN.fogFactor);
-                return half4(lit, 1.0);
+                return half4(lit, outAlpha);
             }
             ENDHLSL
         }

@@ -84,6 +84,7 @@ Shader "EndlessCarDriving/URP_HighwayAsphalt"
 
             float _EnvNightFactor;
             half4 _EnvSkyHorizonColor;
+            float4 _EnvTunnelBounds; // x = minZ, y = maxZ, z = fadeMeters, w = active(0/1)
 
             Varyings vert(Attributes IN)
             {
@@ -140,8 +141,27 @@ Shader "EndlessCarDriving/URP_HighwayAsphalt"
                 half3 envReflectCol = lerp(_ReflectTint.rgb, _EnvSkyHorizonColor.rgb, 0.55h);
                 half3 specCol = (half3)mainLight.color * spec + envReflectCol * (fresnel * lerp(0.08h, 0.32h, (half)smooth));
 
-                // Zero-cost cinematic night streetlight pools (alternating cool cyan-ice LED & warm amber sodium)
                 float wx = IN.positionWS.x;
+                // Procedural Tunnel Lighting Integration inside tunnel Z-span
+                float tunnelMask = smoothstep(0.0, _EnvTunnelBounds.z, IN.positionWS.z - _EnvTunnelBounds.x)
+                                 * smoothstep(0.0, _EnvTunnelBounds.z, _EnvTunnelBounds.y - IN.positionWS.z)
+                                 * _EnvTunnelBounds.w;
+                if (tunnelMask > 0.001)
+                {
+                    float dxT = abs(wx) - 6.13;
+                    float dzT = (frac(IN.positionWS.z * 0.1) - 0.5) * 10.0;
+                    float tPool = exp(-(dxT * dxT * 0.015 + dzT * dzT * 0.020));
+                    float centerWash = exp(-wx * wx * 0.008) * 0.14;
+                    float tGlow = 0.06 + 0.25 * tPool + centerWash;
+                    half3 tRoadDiff = albedo * (half3(0.055h, 0.060h, 0.070h) + half3(1.0h, 0.88h, 0.68h) * (half)tGlow);
+                    float3 L_tun = normalize(float3(-sign(wx + 1e-4) * (abs(wx) - 6.13) * 0.25, 1.0, -dzT * 0.08));
+                    float tSpec = pow(saturate(dot(N, normalize(L_tun + V))), 44.0) * (0.06 + 0.22 * tPool);
+                    half3 tSpecCol = half3(1.0h, 0.89h, 0.72h) * (half)(tSpec + fresnel * 0.02h);
+                    diffuse = lerp(diffuse, tRoadDiff, (half)tunnelMask);
+                    specCol = lerp(specCol, tSpecCol, (half)tunnelMask);
+                }
+
+                // Zero-cost cinematic night streetlight pools (alternating cool cyan-ice LED & warm amber sodium)
                 float lampPeriod = 30.0;
                 float lampSlot = floor(IN.positionWS.z / lampPeriod);
                 float lampZ = (frac(IN.positionWS.z / lampPeriod) - 0.5) * lampPeriod;
@@ -149,7 +169,7 @@ Shader "EndlessCarDriving/URP_HighwayAsphalt"
                 float poolFalloff = exp(-(lampZ * lampZ) * 0.020) * saturate(sideMask);
                 float isAmberPool = step(0.55, frac(sin(lampSlot * 12.9898) * 43758.5453));
                 half3 poolTint = lerp(half3(0.14, 0.68, 0.94), half3(1.0, 0.62, 0.22), (half)isAmberPool);
-                float nightPoolMask = smoothstep(0.35, 0.95, _EnvNightFactor);
+                float nightPoolMask = smoothstep(0.35, 0.95, _EnvNightFactor) * (1.0 - tunnelMask);
                 half3 streetPools = poolTint * (half)(poolFalloff * nightPoolMask * 0.42) * (albedo * 1.4h + (half3)fresnel * 0.55h);
 
                 // World-locked reflective Cat's-Eye lane studs every 10m
@@ -163,7 +183,8 @@ Shader "EndlessCarDriving/URP_HighwayAsphalt"
                 half3 catEyes = _CatEyeColor.rgb * (whiteStud * studVis) + half3(1.0, 0.68, 0.12) * (amberStud * studVis * 1.15);
 
                 half3 color = diffuse + specCol + streetPools + catEyes;
-                color = MixFog(color, IN.fogFactor);
+                half3 tunFogCol = lerp(unity_FogColor.rgb, half3(0.10h, 0.095h, 0.09h), (half)tunnelMask);
+                color = MixFogColor(color, tunFogCol, IN.fogFactor);
                 return half4(color, 1.0);
             }
             ENDHLSL

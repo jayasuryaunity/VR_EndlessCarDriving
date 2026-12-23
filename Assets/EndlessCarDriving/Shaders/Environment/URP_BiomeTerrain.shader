@@ -113,7 +113,7 @@ Shader "EndlessCarDriving/URP_BiomeTerrain"
                 half3 cz1 = SAMPLE_TEXTURE2D(tex, samp, posWS.xy * scale).rgb;
                 half3 nearCol = cx1 * (half)w.x + cy1 * (half)w.y + cz1 * (half)w.z;
 
-                if (camDist > 165.0)
+                if (camDist > 95.0)
                     return nearCol * 1.05h;
 
                 // Secondary rotated macro sample only in near/mid range to break periodic repetition
@@ -123,7 +123,7 @@ Shader "EndlessCarDriving/URP_BiomeTerrain"
                 half3 cz2 = SAMPLE_TEXTURE2D(tex, samp, posWS.xy * (scale * 0.27) + float2(0.53, 0.29)).rgb;
                 half3 macroCol = cx2 * (half)w.x + cy2 * (half)w.y + cz2 * (half)w.z;
 
-                float macroBlend = 0.48 * (1.0 - smoothstep(100.0, 165.0, camDist));
+                float macroBlend = 0.48 * (1.0 - smoothstep(55.0, 95.0, camDist));
                 return lerp(nearCol, nearCol * macroCol * 1.45h, (half)macroBlend);
             }
 
@@ -222,7 +222,7 @@ Shader "EndlessCarDriving/URP_BiomeTerrain"
                 albedo = lerp(albedo, half3(0.90, 0.93, 0.97), (half)(snowMask * 0.88));
 
                 float3 finalN = N;
-                if (camDist < 135.0)
+                if (camDist < 85.0)
                 {
                     float nStr = (_IsDesertMode > 0.5 ? _BumpStrength * 0.70 : _BumpStrength) * lerp(0.55, 1.0, detailFade);
                     float3 nFlat  = SampleTriplanarNormalWS(TEXTURE2D_ARGS(_PrimaryNormal, sampler_PrimaryNormal), IN.positionWS, N, absN, _FlatScale, nStr);

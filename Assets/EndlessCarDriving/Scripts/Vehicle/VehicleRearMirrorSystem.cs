@@ -17,11 +17,11 @@ namespace EndlessCarDriving.Vehicle
         [SerializeField] private MeshRenderer rightMirrorRenderer;
 
         [Header("Mirror Render Settings")]
-        [SerializeField] private int centerWidth = 448;
-        [SerializeField] private int centerHeight = 144;
-        [SerializeField] private int sideWidth = 256;
-        [SerializeField] private int sideHeight = 192;
-        [SerializeField] private float mirrorFarClip = 220f;
+        [SerializeField] private int centerWidth = 320;
+        [SerializeField] private int centerHeight = 104;
+        [SerializeField] private int sideWidth = 192;
+        [SerializeField] private int sideHeight = 144;
+        [SerializeField] private float mirrorFarClip = 88f;
         [SerializeField] private bool staggerSideMirrors = true;
         [SerializeField] private Shader mirrorShaderAsset;
 
@@ -102,8 +102,8 @@ namespace EndlessCarDriving.Vehicle
                 return;
             }
 
-            // Cull Layer 5 (UI), Layer 2 (Ignore Raycast), and Layer 6 (PlayerCar 335k-tri chassis/interior)
-            int cullingMask = ~((1 << 5) | (1 << 2) | (1 << 6));
+            // Cull Layer 5 (UI), Layer 2 (Ignore Raycast), Layer 6 (PlayerCar), and Layer 9 (EnvMainOnly ahead/clutter)
+            int cullingMask = ~((1 << 5) | (1 << 2) | (1 << 6) | (1 << 9));
 
             if (centerMirrorRenderer != null)
             {
@@ -256,8 +256,9 @@ namespace EndlessCarDriving.Vehicle
                 return;
             }
 
-            bool even = (Time.frameCount & 1) == 0;
-            SetMirrorCamerasEnabled(true, even, !even);
+            // Render on even frames only (Center 25%, Left 12.5%, Right 12.5%; 0 mirrors on odd frames for 72-90 VR FPS)
+            int m = Time.frameCount & 7;
+            SetMirrorCamerasEnabled(m == 0 || m == 4, m == 2, m == 6);
         }
 
         private void SetMirrorCamerasEnabled(bool centerOn, bool leftOn, bool rightOn)

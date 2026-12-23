@@ -1,0 +1,245 @@
+Shader "EndlessCarDriving/URP_CarInteriorSmooth"
+{
+    Properties
+    {
+        _BaseMap ("Albedo (RGBA)", 2D) = "white" {}
+        _BaseColor ("Base Color", Color) = (1, 1, 1, 1)
+        _BumpMap ("Normal Map", 2D) = "bump" {}
+        _BumpScale ("Normal Scale", Range(0, 2)) = 0.85
+        _Metallic ("Metallic", Range(0, 1)) = 0.0
+        _Smoothness ("Smoothness", Range(0, 1)) = 0.5
+        _AlphaClip ("Alpha Clip (0/1)", Float) = 0.0
+        _Cutoff ("Alpha Cutoff", Range(0.05, 0.9)) = 0.35
+        _AlphaToMask ("Alpha To Mask (0/1)", Float) = 0.0
+        _EdgeSoftness ("Soft Edge Feather", Range(0, 1)) = 0.55
+        _SpecularAA ("Specular Anti-Aliasing", Range(0, 2)) = 1.15
+        _MipBias ("Mip Soft Bias", Range(-0.75, 1.0)) = 0.0
+        _UiBacklight ("UI Backlight Boost", Range(0, 2.5)) = 0.0
+        _EmissionColor ("Emission Color", Color) = (0, 0, 0, 1)
+    }
+
+    SubShader
+    {
+        Tags { "RenderType" = "Opaque" "RenderPipeline" = "UniversalPipeline" "Queue" = "Geometry" }
+        Cull Back
+        ZWrite On
+        ZTest LEqual
+        AlphaToMask [_AlphaToMask]
+
+        Pass
+        {
+            Name "CarInteriorSmoothForward"
+            Tags { "LightMode" = "UniversalForward" }
+
+            HLSLPROGRAM
+            #pragma vertex vert
+            #pragma fragment frag
+            #pragma multi_compile_instancing
+            #pragma multi_compile_fog
+            #pragma multi_compile _ _ADDITIONAL_LIGHTS
+            #pragma shader_feature_local _ALPHATEST_ON
+            #pragma shader_feature_local _NORMALMAP
+
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+            #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Lighting.hlsl"
+
+            struct Attributes
+            {
+                float4 positionOS : POSITION;
+                float3 normalOS   : NORMAL;
+                float4 tangentOS  : TANGENT;
+                float2 uv         : TEXCOORD0;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+            };
+
+            struct Varyings
+            {
+                float4 positionCS : SV_POSITION;
+                float3 positionWS : TEXCOORD0;
+                float3 normalWS   : TEXCOORD1;
+                float3 tangentWS  : TEXCOORD2;
+                float3 bitanWS    : TEXCOORD3;
+                float2 uv         : TEXCOORD4;
+                float  fogFactor  : TEXCOORD5;
+                UNITY_VERTEX_INPUT_INSTANCE_ID
+                UNITY_VERTEX_OUTPUT_STEREO
+            };
+
+            TEXTURE2D(_BaseMap); SAMPLER(sampler_BaseMap);
+            TEXTURE2D(_BumpMap); SAMPLER(sampler_BumpMap);
+            float4 _BaseMap_TexelSize;
+
+            CBUFFER_START(UnityPerMaterial)
+                float4 _BaseMap_ST;
+                half4  _BaseColor;
+                float  _BumpScale;
+                float  _Metallic;
+                float  _Smoothness;
+                float  _AlphaClip;
+                float  _Cutoff;
+                float  _AlphaToMask;
+                float  _EdgeSoftness;
+                float  _SpecularAA;
+                float  _MipBias;
+                float  _UiBacklight;
+                half4  _EmissionColor;
+            CBUFFER_END
+
+            float _EnvNightFactor;
+            half4 _EnvSkyHorizonColor;
+            half4 _EnvSkyZenithColor;
+
+            Varyings vert(Attributes IN)
+            {
+                Varyings OUT = (Varyings)0;
+                UNITY_SETUP_INSTANCE_ID(IN);
+                UNITY_TRANSFER_INSTANCE_ID(IN, OUT);
+                UNITY_INITIALIZE_VERTEX_OUTPUT_STEREO(OUT);
+
+                VertexPositionInputs posInputs = GetVertexPositionInputs(IN.positionOS.xyz);
+                VertexNormalInputs normInputs = GetVertexNormalInputs(IN.normalOS, IN.tangentOS);
+
+                OUT.positionCS = posInputs.positionCS;
+                OUT.positionWS = posInputs.positionWS;
+                OUT.normalWS   = normInputs.normalWS;
+                OUT.tangentWS  = normInputs.tangentWS;
+                OUT.bitanWS    = normInputs.bitangentWS;
+                OUT.uv         = TRANSFORM_TEX(IN.uv, _BaseMap);
+                OUT.fogFactor  = ComputeFogFactor(posInputs.positionCS.z);
+                return OUT;
+            }
+
+            half4 frag(Varyings IN) : SV_Target
+            {
+                UNITY_SETUP_INSTANCE_ID(IN);
+                UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(IN);
+
+                half4 centerTex = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, IN.uv, _MipBias);
+                half3 albedo = centerTex.rgb * _BaseColor.rgb;
+                half outAlpha = centerTex.a * _BaseColor.a;
+
+                #ifdef _ALPHATEST_ON
+                if (_AlphaClip > 0.5)
+                {
+                    float softAlpha = (float)outAlpha;
+                    // Same foliage derivative + 4-tap neighbor feathering to erase harsh 1-bit edge flicker
+                    if (outAlpha > 0.005h && outAlpha < 0.985h)
+                    {
+                        float2 texelStep = max(_BaseMap_TexelSize.xy, float2(0.0005, 0.0005)) * lerp(0.85, 1.35, _EdgeSoftness);
+                        half tapN = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, IN.uv + float2(0.0,  texelStep.y), _MipBias + 0.15).a * _BaseColor.a;
+                        half tapS = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, IN.uv + float2(0.0, -texelStep.y), _MipBias + 0.15).a * _BaseColor.a;
+                        half tapE = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, IN.uv + float2( texelStep.x, 0.0), _MipBias + 0.15).a * _BaseColor.a;
+                        half tapW = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, IN.uv + float2(-texelStep.x, 0.0), _MipBias + 0.15).a * _BaseColor.a;
+                        softAlpha = (float)outAlpha * 0.52 + ((float)tapN + (float)tapS + (float)tapE + (float)tapW) * 0.12;
+                    }
+                    float fw = clamp(fwidth(softAlpha) * 1.10 + _EdgeSoftness * 0.09, 0.045, 0.30);
+                    float aaAlpha = saturate((softAlpha - _Cutoff) / fw + 0.5);
+                    clip(aaAlpha - 0.02);
+                    outAlpha = (half)aaAlpha;
+                }
+                else
+                {
+                    outAlpha = 1.0h;
+                }
+                #else
+                outAlpha = 1.0h;
+                #endif
+
+                float3 N = normalize(IN.normalWS);
+
+                #ifdef _NORMALMAP
+                if (_BumpScale > 0.01)
+                {
+                    // Suppress micro-grain normal aliasing (perforated leather, speaker grilles, carbon weave)
+                    float uvDeriv = length(fwidth(IN.uv));
+                    float normalAA = 1.0 - saturate(uvDeriv * 10.0);
+                    float3 tNorm = UnpackNormalScale(SAMPLE_TEXTURE2D_BIAS(_BumpMap, sampler_BumpMap, IN.uv, _MipBias + 0.2), _BumpScale * normalAA);
+                    float3 T = normalize(IN.tangentWS);
+                    float3 B = normalize(IN.bitanWS);
+                    N = normalize(T * tNorm.x + B * tNorm.y + N * tNorm.z);
+                }
+                #endif
+
+                float3 V = normalize(GetWorldSpaceViewDir(IN.positionWS));
+
+                // Screen-space derivative Specular Anti-Aliasing (Toksvig-style variance clamp) eliminates interior shimmer
+                float3 dndx = ddx(N);
+                float3 dndy = ddy(N);
+                float variance = saturate((dot(dndx, dndx) + dot(dndy, dndy)) * 0.85 * _SpecularAA);
+                float effectiveSmooth = min(_Smoothness, 0.86) * (1.0 - variance);
+
+                Light mainLight = GetMainLight();
+                float3 L = normalize(mainLight.direction);
+                float3 H = normalize(L + V);
+
+                // Smooth cockpit illumination (avoids crawling 1-cascade shadow map staircase flicker inside cabin)
+                float wrapNdotL = saturate(dot(N, L) * 0.55 + 0.45);
+                half3 shFill = SampleSH(N) * 0.65h + lerp(_EnvSkyHorizonColor.rgb * 0.24h, _EnvSkyZenithColor.rgb * 0.22h, (half)saturate(N.y * 0.5 + 0.5)) * 0.45h;
+                half3 directFill = (half3)mainLight.color * (half)(wrapNdotL * 0.48);
+
+                half metallic = saturate((half)_Metallic);
+                half uiGlowAmt = saturate((half)_UiBacklight);
+                half3 diffColor = albedo * (1.0h - metallic) * lerp(1.0h, 0.35h, uiGlowAmt);
+                half3 F0 = lerp(half3(0.04h, 0.04h, 0.04h), albedo, metallic);
+                half NdotV = saturate((half)dot(N, V));
+                half fresnel = pow(1.0h - NdotV, 4.0h);
+                half3 F = F0 + (1.0h - F0) * fresnel;
+
+                float3 R = reflect(-V, N);
+                half perceptualRoughness = saturate(1.0h - (half)effectiveSmooth);
+                half3 probeEnv = GlossyEnvironmentReflection(R, IN.positionWS, perceptualRoughness, 1.0h);
+
+                // High-contrast automotive cabin HDRI reflection (deep charcoal interior, crisp windshield specular horizon & overhead skylight band)
+                float upR = R.y;
+                float horizBand = smoothstep(-0.04, 0.08, upR) * (1.0 - smoothstep(0.16, 0.36, upR));
+                float skyBand   = exp(-pow((upR - 0.52) * 4.5, 2.0));
+                float overhead  = smoothstep(0.22, 0.85, upR);
+                half3 darkCabinBounce = half3(0.022h, 0.025h, 0.034h);
+                half3 studioHorizon = lerp(half3(0.62h, 0.67h, 0.76h), _EnvSkyHorizonColor.rgb * 1.30h + half3(0.22h, 0.25h, 0.30h), 0.50h);
+                half3 studioZenith  = lerp(half3(0.08h, 0.11h, 0.17h), _EnvSkyZenithColor.rgb * 0.70h, 0.55h);
+                half3 studioEnv = darkCabinBounce
+                                + studioHorizon * (half)(horizBand * 1.15)
+                                + studioHorizon * (half)(skyBand * 0.42)
+                                + studioZenith  * (half)(overhead * 0.65);
+
+                // View-angle brushed metal specular sweep across beveled/curved automotive trim
+                float sweepAngle = sin(R.x * 3.8 + R.z * 2.4) * 0.5 + 0.5;
+                float glint = pow(saturate(dot(normalize(float3(R.x * 0.55, max(0.04, R.y + 0.32), R.z * 0.55)), normalize(float3(0.35, 0.78, 0.52)))), lerp(5.0, 34.0, effectiveSmooth));
+                studioEnv += (half3)mainLight.color * (half)(glint * lerp(0.18, 1.10, effectiveSmooth));
+                studioEnv *= (half)lerp(1.0, lerp(0.76, 1.18, sweepAngle), metallic);
+
+                half3 envReflect = lerp(probeEnv, studioEnv, lerp(0.15h, 0.68h, metallic));
+                half dielecEnv = lerp(0.02h, 0.45h, (half)effectiveSmooth);
+                half metalEnv  = lerp(0.45h, 1.28h, (half)effectiveSmooth);
+                half envWeight = lerp(dielecEnv, metalEnv, metallic) * (half)(1.0 - variance * 0.42);
+
+                float specPow = lerp(16.0, 160.0, effectiveSmooth * effectiveSmooth);
+                float specAmt = pow(saturate(dot(N, H)), specPow) * lerp(0.08, 1.15, effectiveSmooth) * (1.0 - variance * 0.65);
+
+                half3 color = diffColor * (shFill + directFill)
+                            + F * ((half3)mainLight.color * (half)specAmt + envReflect * envWeight);
+
+                // Support NightCabinDomeLight & additional cabin lights cleanly
+                #ifdef _ADDITIONAL_LIGHTS
+                uint lightCount = GetAdditionalLightsCount();
+                for (uint li = 0u; li < lightCount; ++li)
+                {
+                    Light addL = GetAdditionalLight(li, IN.positionWS);
+                    float aWrap = saturate(dot(N, addL.direction) * 0.6 + 0.4);
+                    float3 aH = normalize(addL.direction + V);
+                    float aSpec = pow(saturate(dot(N, aH)), specPow * 0.55) * lerp(0.15, 0.85, effectiveSmooth);
+                    color += (diffColor * (half)aWrap + F * (half)aSpec) * (half3)(addL.color * addL.distanceAttenuation);
+                }
+                #endif
+
+                half lum = dot(albedo, half3(0.2126h, 0.7152h, 0.0722h));
+                half uiMask = smoothstep(0.055h, 0.26h, lum);
+                color += _EmissionColor.rgb + albedo * uiMask * (half)_UiBacklight;
+                color = MixFog(color, IN.fogFactor);
+                return half4(color, outAlpha);
+            }
+            ENDHLSL
+        }
+    }
+    Fallback "Universal Render Pipeline/Lit"
+}

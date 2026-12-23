@@ -605,7 +605,7 @@ namespace EndlessCarDriving.EditorTools
             out Texture2DArray normArr,
             out Texture2DArray maskArr)
         {
-            const int S = 512;
+            const int S = 1024;
             const int Slices = 8;
 
             albedoArr = new Texture2DArray(S, S, Slices, TextureFormat.RGBA32, true, false)
@@ -679,88 +679,116 @@ namespace EndlessCarDriving.EditorTools
                     {
                         bool inPaneX = cellX > 0.08f && cellX < 0.92f;
                         bool inPaneY = cellY > 0.16f && cellY < 0.84f;
-                        bool isInnerTransom = Mathf.Abs(cellX - 0.50f) < 0.025f;
+                        bool isInnerTransom = Mathf.Abs(cellX - 0.50f) < 0.022f;
+                        float edgeDist = Mathf.Min(Mathf.Min(cellX - 0.08f, 0.92f - cellX), Mathf.Min(cellY - 0.16f, 0.84f - cellY));
+                        float recessAO = inPaneX && inPaneY ? Mathf.Lerp(0.68f, 1.0f, Mathf.Clamp01(edgeDist / 0.055f)) : 1.0f;
 
                         if (inPaneX && inPaneY)
                         {
-                            // Continuous window glass mask (no sub-pixel zero cut in center) so mipmapped Night glow has ZERO moiré!
-                            float interiorGrad = Mathf.Lerp(0.74f, 1.12f, cellY) * (0.95f + 0.06f * nFine);
+                            float interiorGrad = Mathf.Lerp(0.74f, 1.12f, cellY) * (0.95f + 0.06f * nFine) * recessAO;
                             Color glassBase = slice == ArchSlice.ObsidianSteelGlass ? new Color(0.11f, 0.16f, 0.22f)
                                             : slice == ArchSlice.SapphireChromeGlass ? new Color(0.18f, 0.28f, 0.38f)
                                             : new Color(0.17f, 0.19f, 0.21f);
-                            aCol = isInnerTransom ? glassBase * 0.62f : glassBase * interiorGrad;
-                            h = isInnerTransom ? 0.52f : 0.25f;
+                            aCol = isInnerTransom ? glassBase * 0.56f : glassBase * interiorGrad;
+                            h = isInnerTransom ? 0.55f : 0.22f;
                             win = 1.0f;
-                            smooth = isInnerTransom ? 0.55f : 0.90f;
+                            smooth = isInnerTransom ? 0.52f : 0.92f;
                             temp = 0.5f;
                         }
                         else
                         {
-                            // Brushed anodized aluminum mullions & spandrel glass belt
+                            // Brushed anodized aluminum mullions & spandrel glass belt with panel seams
                             bool isSpandrel = !inPaneY;
-                            Color frameCol = slice == ArchSlice.SapphireChromeGlass ? new Color(0.54f, 0.57f, 0.61f)
+                            bool isPanelSeam = Mathf.Abs(cellX - 0.02f) < 0.012f || Mathf.Abs(cellY - 0.02f) < 0.012f;
+                            float brushed = TileNoise(u * 120f, v * 14f, (int)slice * 23);
+                            Color frameCol = slice == ArchSlice.SapphireChromeGlass ? new Color(0.56f, 0.59f, 0.63f)
                                            : slice == ArchSlice.ObsidianSteelGlass ? new Color(0.28f, 0.31f, 0.35f)
                                            : new Color(0.22f, 0.23f, 0.26f);
-                            aCol = frameCol * (isSpandrel ? 0.84f : 1.0f) * (0.94f + 0.10f * nFine);
-                            h = isSpandrel ? 0.64f : 0.78f;
-                            smooth = isSpandrel ? 0.44f : 0.38f;
+                            aCol = frameCol * (isSpandrel ? 0.80f : 1.0f) * (isPanelSeam ? 0.72f : 1.0f) * (0.92f + 0.10f * nFine + 0.05f * brushed);
+                            h = isPanelSeam ? 0.56f : (isSpandrel ? 0.65f : 0.82f);
+                            smooth = isSpandrel ? 0.48f : 0.42f;
                         }
                     }
                     else if (slice == ArchSlice.TravertineBronzeGlass)
                     {
                         bool inWinX = cellX > 0.16f && cellX < 0.84f;
                         bool inWinY = cellY > 0.18f && cellY < 0.82f;
+                        bool isFrame = !inWinX || !inWinY ? (cellX > 0.13f && cellX < 0.87f && cellY > 0.15f && cellY < 0.85f) : false;
                         if (inWinX && inWinY)
                         {
-                            aCol = new Color(0.18f, 0.18f, 0.19f) * Mathf.Lerp(0.8f, 1.12f, cellY);
-                            h = 0.18f;
+                            float edgeDist = Mathf.Min(Mathf.Min(cellX - 0.16f, 0.84f - cellX), Mathf.Min(cellY - 0.18f, 0.82f - cellY));
+                            float ao = Mathf.Lerp(0.70f, 1.0f, Mathf.Clamp01(edgeDist / 0.05f));
+                            aCol = new Color(0.18f, 0.18f, 0.19f) * Mathf.Lerp(0.8f, 1.12f, cellY) * ao;
+                            h = 0.16f;
                             win = 1.0f;
-                            smooth = 0.86f;
+                            smooth = 0.88f;
                             temp = 0.5f;
+                        }
+                        else if (isFrame)
+                        {
+                            aCol = new Color(0.24f, 0.20f, 0.17f) * (0.92f + 0.10f * nFine);
+                            h = 0.54f;
+                            smooth = 0.45f;
                         }
                         else
                         {
-                            bool seam = cellY < 0.03f || cellX < 0.03f;
-                            Color stone = new Color(0.72f, 0.68f, 0.60f) * (0.92f + 0.14f * nFine + 0.06f * nMacro);
-                            aCol = seam ? stone * 0.78f : stone;
-                            h = seam ? 0.55f : 0.82f + 0.06f * nGrain;
-                            smooth = 0.20f;
+                            bool seam = cellY < 0.025f || cellX < 0.025f;
+                            float vein = TileNoise(u * 4f, v * 34f, 41);
+                            Color stone = new Color(0.74f, 0.70f, 0.62f) * (0.88f + 0.14f * vein + 0.08f * nFine + 0.05f * nMacro);
+                            aCol = seam ? stone * 0.72f : stone;
+                            h = seam ? 0.52f : 0.84f + 0.06f * nGrain;
+                            smooth = 0.22f;
                         }
                     }
                     else if (slice == ArchSlice.CleanConcreteBalcony)
                     {
                         bool inWinX = (cellX > 0.16f && cellX < 0.46f) || (cellX > 0.54f && cellX < 0.84f);
                         bool inWinY = cellY > 0.20f && cellY < 0.78f;
+                        bool isSill = !inWinY && cellY > 0.15f && cellY <= 0.20f && ((cellX > 0.14f && cellX < 0.48f) || (cellX > 0.52f && cellX < 0.86f));
                         if (inWinX && inWinY)
                         {
                             aCol = new Color(0.16f, 0.21f, 0.27f) * Mathf.Lerp(0.82f, 1.12f, cellY);
-                            h = 0.16f;
+                            h = 0.15f;
                             win = 1.0f;
-                            smooth = 0.84f;
+                            smooth = 0.86f;
                             temp = 0.5f;
+                        }
+                        else if (isSill)
+                        {
+                            aCol = new Color(0.42f, 0.42f, 0.44f);
+                            h = 0.88f;
+                            smooth = 0.28f;
                         }
                         else
                         {
-                            bool spandrelShadow = cellY < 0.07f;
-                            Color panel = new Color(0.68f, 0.67f, 0.65f) * (0.94f + 0.08f * nFine + 0.05f * nMacro);
-                            aCol = spandrelShadow ? panel * 0.74f : panel;
-                            h = spandrelShadow ? 0.54f : 0.76f + 0.05f * nGrain;
-                            smooth = 0.16f;
+                            bool spandrelShadow = cellY < 0.06f;
+                            bool panelSeam = cellX < 0.02f || Mathf.Abs(cellY - 0.50f) < 0.012f;
+                            Color panel = new Color(0.68f, 0.67f, 0.65f) * (0.92f + 0.10f * nFine + 0.06f * nMacro);
+                            aCol = spandrelShadow ? panel * 0.70f : (panelSeam ? panel * 0.80f : panel);
+                            h = spandrelShadow ? 0.50f : (panelSeam ? 0.62f : 0.78f + 0.05f * nGrain);
+                            smooth = 0.18f;
                         }
                     }
                     else if (slice == ArchSlice.ModernBrickLoft)
                     {
                         bool inWinX = cellX > 0.18f && cellX < 0.82f;
                         bool inWinY = cellY > 0.20f && cellY < 0.82f;
-                        bool muntin = Mathf.Abs(cellX - 0.5f) < 0.025f || Mathf.Abs(cellY - 0.51f) < 0.025f;
+                        bool muntin = Mathf.Abs(cellX - 0.5f) < 0.022f || Mathf.Abs(cellY - 0.51f) < 0.022f;
+                        bool isLintel = !inWinY && cellX > 0.15f && cellX < 0.85f && ((cellY >= 0.82f && cellY < 0.89f) || (cellY > 0.14f && cellY <= 0.20f));
                         if (inWinX && inWinY)
                         {
                             Color gl = new Color(0.17f, 0.20f, 0.23f) * Mathf.Lerp(0.82f, 1.12f, cellY);
-                            aCol = muntin ? new Color(0.14f, 0.15f, 0.17f) : gl;
-                            h = muntin ? 0.48f : 0.18f;
+                            aCol = muntin ? new Color(0.13f, 0.14f, 0.16f) : gl;
+                            h = muntin ? 0.50f : 0.16f;
                             win = 1.0f;
-                            smooth = muntin ? 0.35f : 0.84f;
+                            smooth = muntin ? 0.36f : 0.86f;
                             temp = 0.5f;
+                        }
+                        else if (isLintel)
+                        {
+                            aCol = new Color(0.62f, 0.60f, 0.56f) * (0.94f + 0.08f * nFine);
+                            h = 0.88f;
+                            smooth = 0.20f;
                         }
                         else
                         {
@@ -768,11 +796,11 @@ namespace EndlessCarDriving.EditorTools
                             int rowIdx = Mathf.FloorToInt(rowF);
                             float colF = u * 32f + ((rowIdx % 2 == 1) ? 0.5f : 0f);
                             bool mortar = Mathf.Repeat(rowF, 1f) < 0.14f || Mathf.Repeat(colF, 1f) < 0.08f;
-                            float brickTone = 0.86f + 0.24f * TileNoise(Mathf.Floor(colF), rowIdx, 7);
+                            float brickTone = 0.84f + 0.28f * TileNoise(Mathf.Floor(colF), rowIdx, 7);
                             aCol = mortar
                                 ? new Color(0.56f, 0.53f, 0.49f) * (0.94f + 0.08f * nFine)
-                                : new Color(0.54f, 0.31f, 0.22f) * brickTone * (0.94f + 0.08f * nFine);
-                            h = mortar ? 0.56f : 0.78f + 0.06f * nGrain;
+                                : new Color(0.56f, 0.31f, 0.21f) * brickTone * (0.92f + 0.10f * nFine + 0.04f * nGrain);
+                            h = mortar ? 0.54f : 0.80f + 0.07f * nGrain;
                             smooth = 0.14f;
                         }
                     }
@@ -822,7 +850,7 @@ namespace EndlessCarDriving.EditorTools
             }
 
             // Convert heightfield into crisp seamless tangent-space Normal Map
-            const float strength = 4.2f;
+            const float strength = 5.4f;
             for (int y = 0; y < S; y++)
             {
                 int ym = (y - 1 + S) % S;

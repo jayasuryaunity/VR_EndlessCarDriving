@@ -1194,9 +1194,11 @@ namespace EndlessCarDriving.EditorTools
             Shader lit = Shader.Find("EndlessCarDriving/URP_EnvFoliageRealistic");
             if (lit == null) lit = Shader.Find("Universal Render Pipeline/Lit");
             Material firBark = CreateOrUpdateFoliageMat($"{MatOutDir}/Mat_Env_RealFirBark.mat", lit,
-                $"{firTex}/BarkAlbedo.png", $"{firTex}/Bark_normal.png", alphaClip: false, doubleSided: false, smoothness: 0.14f);
+                $"{firTex}/BarkAlbedo.png", $"{firTex}/Bark_normal.png", alphaClip: false, doubleSided: false, smoothness: 0.14f,
+                canopySmoothness: 0.0f, windStrength: 0.0f);
             Material firBranches = CreateOrUpdateFoliageMat($"{MatOutDir}/Mat_Env_RealFirBranches.mat", lit,
-                $"{firTex}/BrunchesAlbedo.png", $"{firTex}/Brunches_normal.png", alphaClip: true, doubleSided: true, smoothness: 0.20f);
+                $"{firTex}/BrunchesAlbedo.png", $"{firTex}/Brunches_normal.png", alphaClip: true, doubleSided: true, smoothness: 0.10f,
+                canopySmoothness: 0.56f, windStrength: 0.022f, edgeSoftness: 0.62f);
             lib.firTreeMats = new[] { firBark, firBranches };
 
             GameObject firRoot = AssetDatabase.LoadAssetAtPath<GameObject>(firFbx);
@@ -1215,9 +1217,11 @@ namespace EndlessCarDriving.EditorTools
             // Folder 1: Lightweight realistic 2-submesh trees (~580 tris each!)
             const string t1Dir = "Assets/EndlessCarDriving/Models/Trees/1";
             Material t1Bark = CreateOrUpdateFoliageMat($"{MatOutDir}/Mat_Env_Tree1Bark.mat", lit,
-                $"{t1Dir}/textures/Bark_baseColor.jpeg", $"{t1Dir}/textures/Bark_normal.png", alphaClip: false, doubleSided: false, smoothness: 0.14f);
+                $"{t1Dir}/textures/Bark_baseColor.jpeg", $"{t1Dir}/textures/Bark_normal.png", alphaClip: false, doubleSided: false, smoothness: 0.14f,
+                canopySmoothness: 0.0f, windStrength: 0.0f);
             Material t1Leaf = CreateOrUpdateFoliageMat($"{MatOutDir}/Mat_Env_Tree1Leaf.mat", lit,
-                $"{t1Dir}/textures/Leaf_baseColor.png", $"{t1Dir}/textures/Leaf_normal.png", alphaClip: true, doubleSided: true, smoothness: 0.24f);
+                $"{t1Dir}/textures/Leaf_baseColor.png", $"{t1Dir}/textures/Leaf_normal.png", alphaClip: true, doubleSided: true, smoothness: 0.10f,
+                new Color(0.68f, 0.76f, 0.62f, 1f), canopySmoothness: 0.64f, windStrength: 0.025f, edgeSoftness: 0.68f);
             lib.tree1Mats = new[] { t1Bark, t1Leaf };
 
             GameObject t1Root = AssetDatabase.LoadAssetAtPath<GameObject>($"{t1Dir}/1.fbx");
@@ -1227,12 +1231,14 @@ namespace EndlessCarDriving.EditorTools
                 lib.tree1Meshes[1] = ExtractCombinedNodesMesh(t1Root, new[] { "Object_10" }, new[] { "Object_11" }, "Mesh_Tree1_B", targetHeight: 9.4f);
             }
 
-            // Folder 4: Hero Maple tree (trunk Object_10 + canopy Object_4, Object_6, Object_9)
+            // Folder 4: Hero Maple tree (trunk Object_10 + solid 3D leaf canopy Object_4, Object_6, Object_9)
             const string t4Dir = "Assets/EndlessCarDriving/Models/Trees/4";
             Material t4Bark = CreateOrUpdateFoliageMat($"{MatOutDir}/Mat_Env_Tree4Bark.mat", lit,
-                $"{t4Dir}/textures/Vegetation_Bark_Maple_1_baseColor.jpeg", null, alphaClip: false, doubleSided: false, smoothness: 0.14f);
+                $"{t4Dir}/textures/Vegetation_Bark_Maple_1_baseColor.jpeg", null, alphaClip: false, doubleSided: false, smoothness: 0.14f,
+                canopySmoothness: 0.0f, windStrength: 0.0f);
             Material t4Leaf = CreateOrUpdateFoliageMat($"{MatOutDir}/Mat_Env_Tree4Leaf.mat", lit,
-                $"{t4Dir}/textures/material_baseColor.png", null, alphaClip: true, doubleSided: true, smoothness: 0.24f);
+                $"{t4Dir}/textures/material_baseColor.png", null, alphaClip: false, doubleSided: true, smoothness: 0.08f,
+                new Color(0.56f, 0.66f, 0.48f, 1f), canopySmoothness: 0.72f, windStrength: 0.022f, edgeSoftness: 0.0f);
             lib.tree4Mats = new[] { t4Bark, t4Leaf };
 
             GameObject t4Root = AssetDatabase.LoadAssetAtPath<GameObject>($"{t4Dir}/4.fbx");
@@ -1243,9 +1249,11 @@ namespace EndlessCarDriving.EditorTools
 
             const string t3Dir = "Assets/EndlessCarDriving/Models/Trees/3/trees-low-poly";
             Material t3Bark = CreateOrUpdateFoliageMat($"{MatOutDir}/Mat_Env_Tree3Bark.mat", lit,
-                $"{t3Dir}/textures/bark03.png", $"{t3Dir}/textures/bark03_n.png", alphaClip: false, doubleSided: false, smoothness: 0.14f);
+                $"{t3Dir}/textures/bark03.png", $"{t3Dir}/textures/bark03_n.png", alphaClip: false, doubleSided: false, smoothness: 0.14f,
+                canopySmoothness: 0.0f, windStrength: 0.0f);
             Material t3Leaves = CreateOrUpdateFoliageMat($"{MatOutDir}/Mat_Env_Tree3Leaves.mat", lit,
-                $"{t3Dir}/textures/1234.png", null, alphaClip: true, doubleSided: true, smoothness: 0.24f);
+                $"{t3Dir}/textures/1234.png", null, alphaClip: true, doubleSided: true, smoothness: 0.10f,
+                new Color(0.58f, 0.68f, 0.50f, 1f), canopySmoothness: 0.62f, windStrength: 0.024f, edgeSoftness: 0.60f);
             lib.cityDeciduousTreeMats = new[] { t3Bark, t3Leaves };
 
             GameObject t3Root = AssetDatabase.LoadAssetAtPath<GameObject>($"{t3Dir}/source/trees.fbx");
@@ -1256,7 +1264,8 @@ namespace EndlessCarDriving.EditorTools
         }
 
         private static Material CreateOrUpdateFoliageMat(string path, Shader sh, string baseMapPath, string normalMapPath,
-            bool alphaClip, bool doubleSided, float smoothness)
+            bool alphaClip, bool doubleSided, float smoothness, Color? baseColorOverride = null,
+            float canopySmoothness = 0.0f, float windStrength = 0.0f, float edgeSoftness = 0.55f)
         {
             Material m = AssetDatabase.LoadAssetAtPath<Material>(path);
             if (m == null) { m = new Material(sh); AssetDatabase.CreateAsset(m, path); }
@@ -1266,11 +1275,22 @@ namespace EndlessCarDriving.EditorTools
             if (baseTex != null)
             {
                 var imp = AssetImporter.GetAtPath(baseMapPath) as TextureImporter;
-                if (imp != null && (imp.anisoLevel < 8 || imp.filterMode != FilterMode.Trilinear))
+                if (imp != null)
                 {
-                    imp.filterMode = FilterMode.Trilinear;
-                    imp.anisoLevel = 8;
-                    imp.SaveAndReimport();
+                    bool changed = imp.anisoLevel < 8 || imp.filterMode != FilterMode.Trilinear;
+                    if (alphaClip && (!imp.mipMapsPreserveCoverage || Mathf.Abs(imp.alphaTestReferenceValue - 0.34f) > 0.02f))
+                        changed = true;
+                    if (changed)
+                    {
+                        imp.filterMode = FilterMode.Trilinear;
+                        imp.anisoLevel = 8;
+                        if (alphaClip)
+                        {
+                            imp.mipMapsPreserveCoverage = true;
+                            imp.alphaTestReferenceValue = 0.34f;
+                        }
+                        imp.SaveAndReimport();
+                    }
                 }
                 m.SetTexture("_BaseMap", baseTex);
             }
@@ -1278,12 +1298,23 @@ namespace EndlessCarDriving.EditorTools
             {
                 ConfigureTexImporter(normalMapPath, isNormal: true);
                 Texture2D nrmTex = AssetDatabase.LoadAssetAtPath<Texture2D>(normalMapPath);
-                if (nrmTex != null) { m.SetTexture("_BumpMap", nrmTex); }
+                if (nrmTex != null) { m.SetTexture("_BumpMap", nrmTex); m.EnableKeyword("_NORMALMAP"); }
+            }
+            else
+            {
+                m.SetTexture("_BumpMap", null);
+                m.DisableKeyword("_NORMALMAP");
             }
 
-            m.SetColor("_BaseColor", Color.white);
+            m.SetColor("_BaseColor", baseColorOverride ?? Color.white);
             m.SetFloat("_Smoothness", smoothness);
-            m.SetFloat("_SubsurfaceStrength", 0.32f);
+            m.SetFloat("_BumpScale", alphaClip ? 0.45f : 0.75f);
+            m.SetFloat("_EdgeSoftness", alphaClip ? edgeSoftness : 0.0f);
+            m.SetFloat("_CanopySmoothness", canopySmoothness);
+            m.SetFloat("_MipBiasClose", alphaClip ? 0.15f : 0.0f);
+            m.SetFloat("_MipBiasFar", alphaClip ? 0.85f : 0.15f);
+            m.SetFloat("_WindStrength", windStrength);
+            m.SetFloat("_SubsurfaceStrength", alphaClip || canopySmoothness > 0.1f ? 0.36f : 0.12f);
             m.SetFloat("_NightDim", 0.62f);
             m.SetFloat("_AlphaClip", alphaClip ? 1f : 0f);
             m.SetFloat("_Cutoff", 0.34f);

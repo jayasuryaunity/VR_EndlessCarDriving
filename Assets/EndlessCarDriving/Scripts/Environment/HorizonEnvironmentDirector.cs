@@ -335,8 +335,8 @@ namespace EndlessCarDriving.Environment
             {
                 if (cam == null) continue;
                 // Preserve dedicated short-range UI overlay cameras (farClip <= 12) and mirror cams
-                if (cam.farClipPlane >= 500f && cam.farClipPlane < 2100f)
-                    cam.farClipPlane = 2100f;
+                if (cam.farClipPlane >= 500f && cam.farClipPlane != 1650f)
+                    cam.farClipPlane = 1650f;
             }
         }
     }

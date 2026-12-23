@@ -28,15 +28,15 @@ namespace EndlessCarDriving.Traffic
         [SerializeField] private List<GameObject> vehiclePrefabs = new List<GameObject>();
 
         [Header("Pool & Horizon Tuning")]
-        [SerializeField] private float spawnHorizonAheadM = 430f;
+        [SerializeField] private float spawnHorizonAheadM = 360f;
         [SerializeField] private float minMenuAheadM = 38f;
         [SerializeField] private float minPlayAheadM = 46f;
         [SerializeField] private float rearSpawnMinM = 18f;
-        [SerializeField] private float rearSpawnMaxM = 125f;
-        [SerializeField] private float recycleBehindM = 155f;
-        [SerializeField, Range(0.15f, 0.45f)] private float rearTrafficFraction = 0.34f;
-        [SerializeField] private int baseNormalTargetActive = 16;
-        [SerializeField] private int hardMaxActive = 24;
+        [SerializeField] private float rearSpawnMaxM = 95f;
+        [SerializeField] private float recycleBehindM = 125f;
+        [SerializeField, Range(0.15f, 0.45f)] private float rearTrafficFraction = 0.30f;
+        [SerializeField] private int baseNormalTargetActive = 11;
+        [SerializeField] private int hardMaxActive = 15;
 
         [Header("Stopped / Slowed Traffic Wave Events")]
         [SerializeField] private bool enableStoppedHazards = true;

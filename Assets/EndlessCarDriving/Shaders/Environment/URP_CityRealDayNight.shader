@@ -100,10 +100,11 @@ Shader "EndlessCarDriving/URP_CityRealDayNight"
                 return frac(p.x * p.y);
             }
 
-            // Joost van Dongen 3D Interior Mapping projecting 4 randomized photorealistic rooms from _InteriorAtlas
-            half3 ComputeInteriorRoom(float2 roomFrac, float3 viewTS, float cellRnd, float suiteRnd, float isLit, float nightGlowEnv)
+            // Joost van Dongen 3D Interior Mapping projecting 16 randomized photorealistic rooms from 4x4 _InteriorAtlas
+            half3 ComputeInteriorRoom(float2 roomFrac, float3 viewTS, float cellRnd, float suiteRnd, float floorBand, float isLit, float nightGlowEnv)
             {
-                float roomDepth = lerp(1.15, 1.85, suiteRnd);
+                float depthRnd = frac(cellRnd * 3.71 + suiteRnd * 6.13);
+                float roomDepth = lerp(1.05, 2.15, depthRnd);
                 float3 rayOrigin = float3(roomFrac.x * 2.0 - 1.0, roomFrac.y * 2.0 - 1.0, 0.0);
                 float3 rDir = float3(viewTS.x, viewTS.y, min(-0.08, viewTS.z));
 
@@ -115,23 +116,29 @@ Shader "EndlessCarDriving/URP_CityRealDayNight"
                 float tMin = min(min(tx, ty), tz);
                 float3 hit = rayOrigin + rDir * tMin;
 
-                // Project 3D room hit onto the one-point perspective 2x2 room atlas with true parallax
+                // Project 3D room hit onto the 4x4 one-point perspective room atlas with true parallax
                 float depthScale = 1.0 / (1.0 + saturate(-hit.z / roomDepth) * 0.92);
                 float2 roomUV = hit.xy * depthScale * 0.5 + 0.5;
-                if (suiteRnd > 0.5) roomUV.x = 1.0 - roomUV.x; // Random horizontal flip -> 8 room variations!
+                if (suiteRnd > 0.5) roomUV.x = 1.0 - roomUV.x; // Random horizontal flip -> 32 room variations!
 
-                // Select one of the 4 quadrants (0..3) randomly per window cell
-                float qIdx = floor(frac(cellRnd * 4.73 + suiteRnd * 1.91) * 4.0);
-                float qx = fmod(qIdx, 2.0);
-                float qy = floor(qIdx * 0.5);
-                float2 atlasUV = (float2(qx, qy) + clamp(roomUV, 0.015, 0.985)) * 0.5;
+                // Select one of the 16 rooms (4x4 grid) randomly per window cell
+                float qIdx = floor(frac(cellRnd * 13.73 + suiteRnd * 7.19 + floorBand * 3.31) * 16.0);
+                float qx = fmod(qIdx, 4.0);
+                float qy = floor(qIdx * 0.25);
+                float2 atlasUV = (float2(qx, qy) + clamp(roomUV, 0.02, 0.98)) * 0.25;
 
                 half3 texRoom = SAMPLE_TEXTURE2D(_InteriorAtlas, sampler_InteriorAtlas, atlasUV).rgb;
-                float depthAO = lerp(1.0, 0.72, saturate(-hit.z / roomDepth));
+                float depthAO = lerp(1.0, 0.68, saturate(-hit.z / roomDepth));
 
-                // Neutral natural lighting (dark shaded interior by day, warmly lit at night for lit rooms)
-                float dayVis = lerp(0.32, 0.14, nightGlowEnv);
-                float nightLit = isLit * lerp(0.35, _EmissivePower * 0.95, nightGlowEnv);
+                // Per-room warm/cool interior lighting variation + subtle half-drawn blinds on ~28% of windows
+                half3 tempTint = lerp(half3(1.07, 0.94, 0.80), half3(0.84, 0.95, 1.08), frac(cellRnd * 9.17));
+                float hasBlinds = step(0.72, frac(cellRnd * 5.31 + suiteRnd * 2.17));
+                float blindDrop = lerp(0.45, 0.72, suiteRnd);
+                float blindMask = hasBlinds * smoothstep(blindDrop - 0.04, blindDrop + 0.04, roomFrac.y);
+                texRoom = lerp(texRoom * tempTint, half3(0.24, 0.25, 0.27), (half)(blindMask * 0.78));
+
+                float dayVis = lerp(0.36, 0.14, nightGlowEnv);
+                float nightLit = isLit * lerp(0.35, _EmissivePower * 1.05, nightGlowEnv);
                 return texRoom * (half)((dayVis + nightLit) * depthAO);
             }
 
@@ -256,11 +263,11 @@ Shader "EndlessCarDriving/URP_CityRealDayNight"
 
                 // 3D Ray-Box Interior Mapping behind near/mid-range glass panes (0 extra geometry!)
                 half3 windowEmissive = roomTint * (half)(isLitRoom * verticalRoomGlow * lerp(0.78, 1.24, cellRnd) * nightGlowEnv * _EmissivePower * farBoost);
-                if (camDist < 240.0 && cleanPane > 0.05 && isSideWall > 0.2)
+                if (camDist < 135.0 && cleanPane > 0.05 && isSideWall > 0.2)
                 {
                     float3 viewTS = float3(dot(-V, tW), dot(-V, bW), dot(-V, geomN));
-                    half3 interior3D = ComputeInteriorRoom(roomFrac, viewTS, cellRnd, suiteRnd, isLitRoom, nightGlowEnv);
-                    float interiorBlend = cleanPane * isSideWall * mechBand * (1.0 - smoothstep(160.0, 240.0, camDist));
+                    half3 interior3D = ComputeInteriorRoom(roomFrac, viewTS, cellRnd, suiteRnd, floorBand, isLitRoom, nightGlowEnv);
+                    float interiorBlend = cleanPane * isSideWall * mechBand * (1.0 - smoothstep(95.0, 135.0, camDist));
                     // Neutral reflective glass + environment sky reflection on top of 3D interior room
                     half3 neutralGlassRefl = skyRefl * (half)((0.20 + 0.78 * fresnel) * _GlassReflect * glassWeight) + (half3)mainLight.color * (half)(sunSpec * glassWeight);
                     surfaceCol = lerp(surfaceCol, interior3D * 0.72h + neutralGlassRefl, (half)interiorBlend);

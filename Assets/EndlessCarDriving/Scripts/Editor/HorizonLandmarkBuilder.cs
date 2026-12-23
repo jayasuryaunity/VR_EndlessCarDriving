@@ -32,7 +32,9 @@ namespace EndlessCarDriving.EditorTools
             public Mesh bridgeCableExitMesh;
 
             public Mesh tunnelSegmentMesh;
-            public Mesh tunnelPortalMesh;
+            public Material[] downloadedTunnelMaterials;
+            public Mesh tunnelFanMesh;
+            public Material tunnelFanMaterial;
 
             public Mesh flyoverInterchangeMesh;
         }
@@ -48,14 +50,6 @@ namespace EndlessCarDriving.EditorTools
                     new Color(0.62f, 0.63f, 0.65f, 1f), metallic: 0.05f, smoothness: 0.24f),
                 matSteelRedOrange = CreateStructLitMat("Mat_Env_BridgeSteel.mat",
                     new Color(0.70f, 0.24f, 0.16f, 1f), metallic: 0.35f, smoothness: 0.38f),
-                matOrangeStripe = CreateEmissiveMat("Mat_Env_TunnelOrangeStripe.mat",
-                    new Color(0.92f, 0.38f, 0.06f, 1f), new Color(0.85f, 0.30f, 0.04f, 1f) * 1.15f),
-                matAmberLED = CreateEmissiveMat("Mat_Env_TunnelAmberLED.mat",
-                    new Color(1.00f, 0.80f, 0.42f, 1f), new Color(1.00f, 0.72f, 0.28f, 1f) * 3.4f),
-                matCyanLED = CreateEmissiveMat("Mat_Env_TunnelCyanLED.mat",
-                    new Color(0.62f, 0.94f, 1.00f, 1f), new Color(0.45f, 0.88f, 1.00f, 1f) * 3.2f),
-                matGreenExitLED = CreateEmissiveMat("Mat_Env_TunnelExitLED.mat",
-                    new Color(0.20f, 0.95f, 0.42f, 1f), new Color(0.16f, 0.95f, 0.38f, 1f) * 3.0f)
             };
 
             bundle.bridgeDeckApronMesh = BuildBridgeDeckApronMesh();
@@ -64,8 +58,10 @@ namespace EndlessCarDriving.EditorTools
             bundle.bridgeCableCenterMesh = BuildSuspensionCableSpanMesh(CableSpanRole.Center);
             bundle.bridgeCableExitMesh = BuildSuspensionCableSpanMesh(CableSpanRole.Exit);
 
-            bundle.tunnelSegmentMesh = BuildMountainTunnelSegmentMesh();
-            bundle.tunnelPortalMesh = BuildMountainTunnelPortalMesh();
+            bundle.tunnelSegmentMesh = BuildDownloadedTunnel120mMesh(
+                out bundle.downloadedTunnelMaterials,
+                out bundle.tunnelFanMesh,
+                out bundle.tunnelFanMaterial);
 
             bundle.flyoverInterchangeMesh = BuildFlyoverInterchangeMesh();
 
@@ -223,119 +219,351 @@ namespace EndlessCarDriving.EditorTools
         }
 
         // =====================================================================
-        // 2. ILLUMINATED MOUNTAIN TUNNEL (120m VAULT + LEDs + JET FANS + EXIT)
-        // Submesh 0: Concrete Barrel Vault, Walkways, Jet Ventilation Fans
-        // Submesh 1: Orange Reflective Safety Stripe
-        // Submesh 2: Warm Amber Center Ceiling LED Lights
-        // Submesh 3: Cool Cyan Side Ceiling LED Lights
-        // Submesh 4: Green Emergency EXIT Sign & Doorway
+        // 2. DOWNLOADED 3D ROAD TUNNEL (ORIGINAL STRAIGHT SECTION + 4 JET FANS)
+        //    Preserves EVERY light, emergency door/handle, pipe, curb, and all
+        //    4 overhead ventilation jet fans from the straight Arc043 section;
+        //    removes ONLY the FBX asphalt road (Plane215_15_0 / mat 15) so our
+        //    live 4-lane highway & procedural tunnel lighting align seamlessly.
         // =====================================================================
-        private static Mesh BuildMountainTunnelSegmentMesh()
+        private static Mesh BuildDownloadedTunnel120mMesh(
+            out Material[] tunnelMaterials,
+            out Mesh tunnelFanMesh,
+            out Material tunnelFanMaterial)
         {
-            var mb = new MiniMeshBuilder();
-            Color concDark = new Color(0.46f, 0.48f, 0.50f, 1f);
-            Color concLight = new Color(0.64f, 0.65f, 0.66f, 1f);
-            Color fanCol = new Color(0.28f, 0.30f, 0.33f, 1f);
+            const string fbxPath = "Assets/EndlessCarDriving/Models/Road/TunnelRoad/3D Road Tunnel 3D Model_1/3D Road Tunnel 3D Model.fbx";
+            if (AssetDatabase.LoadAssetAtPath<Object>($"{MeshOutDir}/Mesh_Landmark_TunnelSegment.asset") != null)
+                AssetDatabase.DeleteAsset($"{MeshOutDir}/Mesh_Landmark_TunnelSegment.asset");
+            if (AssetDatabase.LoadAssetAtPath<Object>($"{MeshOutDir}/Mesh_Landmark_TunnelPortal.asset") != null)
+                AssetDatabase.DeleteAsset($"{MeshOutDir}/Mesh_Landmark_TunnelPortal.asset");
 
-            const float zLen = 120f;
-            const int zSegs = 20;
-            const int archSegs = 18;
-            const float halfW = 13.6f;
-            const float wallH = 3.2f;
-            const float archR = 13.6f; // Arch crown at y = 3.2 + 13.6 * 0.68 = 12.45m
-
-            Vector3 EvalArchPt(float theta, float radiusScale)
+            GameObject prefab = AssetDatabase.LoadAssetAtPath<GameObject>(fbxPath);
+            if (prefab == null)
             {
-                float x = -Mathf.Cos(theta) * archR * radiusScale;
-                float y = wallH + Mathf.Sin(theta) * (archR * 0.68f) * radiusScale;
-                return new Vector3(x, y, 0f);
+                Debug.LogError($"[HorizonLandmarkBuilder] Missing downloaded tunnel FBX at {fbxPath}");
+                tunnelMaterials = new Material[0];
+                tunnelFanMesh = null;
+                tunnelFanMaterial = null;
+                return null;
             }
 
-            // Inner vaulted concrete ceiling & side walls (facing inward toward highway!)
-            for (int iz = 0; iz < zSegs; iz++)
+            GameObject root = Object.Instantiate(prefab);
+            root.transform.position = Vector3.zero;
+            root.transform.rotation = Quaternion.identity;
+            root.transform.localScale = Vector3.one;
+
+            try
             {
-                float z0 = (iz / (float)zSegs) * zLen;
-                float z1 = ((iz + 1) / (float)zSegs) * zLen;
-                Color ringCol = (iz % 2 == 0) ? concLight : concDark;
+                var renderers = root.GetComponentsInChildren<MeshRenderer>(true);
+                var shellSelected = new List<(MeshFilter mf, MeshRenderer mr)>();
+                var fanSelected = new List<(MeshFilter mf, MeshRenderer mr)>();
+                float sliceMinX = float.MaxValue;
+                float sliceMaxX = float.MinValue;
+                float roadFloorY = float.MaxValue;
+                float roadCenterZ = -2.725f;
+                float roadWidthZ = 13.39f;
 
-                // Vertical lower walls (left x=-halfW, right x=+halfW)
-                mb.AddQuad(new Vector3(-halfW, 0f, z0), new Vector3(-halfW, wallH, z0),
-                    new Vector3(-halfW, wallH, z1), new Vector3(-halfW, 0f, z1),
-                    Vector3.right, ringCol, 0);
-                mb.AddQuad(new Vector3(halfW, 0f, z1), new Vector3(halfW, wallH, z1),
-                    new Vector3(halfW, wallH, z0), new Vector3(halfW, 0f, z0),
-                    Vector3.left, ringCol, 0);
-
-                // Curved arch roof ribs
-                for (int ia = 0; ia < archSegs; ia++)
+                foreach (var mr in renderers)
                 {
-                    float a0 = (ia / (float)archSegs) * Mathf.PI;
-                    float a1 = ((ia + 1) / (float)archSegs) * Mathf.PI;
-                    Vector3 p0 = EvalArchPt(a0, 1f);
-                    Vector3 p1 = EvalArchPt(a1, 1f);
+                    var mf = mr.GetComponent<MeshFilter>();
+                    if (mf == null || mf.sharedMesh == null) continue;
+                    Bounds b = mr.bounds;
+                    if (b.center.x < -7.7f || b.center.x > 39.8f) continue;
 
-                    Vector3 vA = new Vector3(p0.x, p0.y, z0);
-                    Vector3 vB = new Vector3(p1.x, p1.y, z0);
-                    Vector3 vC = new Vector3(p1.x, p1.y, z1);
-                    Vector3 vD = new Vector3(p0.x, p0.y, z1);
-                    Vector3 n = Vector3.Cross(vB - vA, vC - vA).normalized;
-                    mb.AddQuad(vA, vB, vC, vD, n, ringCol, 0);
-                }
-            }
-
-            // Side safety concrete ledges & orange reflective safety stripes (Submesh 1)
-            for (int side = -1; side <= 1; side += 2)
-            {
-                mb.AddBox(new Vector3(side * 12.95f, 0.45f, zLen * 0.5f), new Vector3(1.25f, 0.90f, zLen), concLight, 0);
-                mb.AddBox(new Vector3(side * (halfW - 0.08f), 1.65f, zLen * 0.5f), new Vector3(0.12f, 0.24f, zLen), Color.white, 1);
-            }
-
-            // Ceiling light fixtures + twin overhead jet ventilation fans every 24m
-            for (int i = 0; i < 5; i++)
-            {
-                float cz = 12f + i * 24f;
-                // Central warm-amber LED strip (Submesh 2)
-                mb.AddBox(new Vector3(0f, 12.22f, cz), new Vector3(0.95f, 0.16f, 14.5f), Color.white, 2);
-
-                // Side cool-cyan LED strips (Submesh 3)
-                mb.AddBox(new Vector3(-7.6f, 10.65f, cz), new Vector3(0.45f, 0.16f, 12.0f), Color.white, 3);
-                mb.AddBox(new Vector3(7.6f, 10.65f, cz), new Vector3(0.45f, 0.16f, 12.0f), Color.white, 3);
-
-                // Twin circular jet ventilation fans every 48m (i == 1, 3)
-                if (i == 1 || i == 3)
-                {
-                    for (int f = -1; f <= 1; f += 2)
+                    string goName = mr.gameObject.name;
+                    if (goName.Contains("Plane215_15_"))
                     {
-                        Vector3 fanStart = new Vector3(f * 2.6f, 10.55f, cz - 2.1f);
-                        Vector3 fanEnd = new Vector3(f * 2.6f, 10.55f, cz + 2.1f);
-                        mb.AddCylinder(fanStart, fanEnd, 0.95f, 0.95f, 14, fanCol, 0);
+                        roadCenterZ = b.center.z;
+                        roadWidthZ = Mathf.Max(10f, b.size.z);
+                        if (b.min.y < roadFloorY) roadFloorY = b.min.y;
+                        continue; // Remove ONLY the FBX road floor so live highway asphalt renders cleanly
+                    }
+
+                    if (b.min.x < sliceMinX) sliceMinX = b.min.x;
+                    if (b.max.x > sliceMaxX) sliceMaxX = b.max.x;
+
+                    if (goName.StartsWith("Tube"))
+                        fanSelected.Add((mf, mr));
+                    else
+                        shellSelected.Add((mf, mr));
+                }
+
+                if (roadFloorY > 1e8f) roadFloorY = 1.79f;
+                float sliceLenX = Mathf.Max(1f, sliceMaxX - sliceMinX);
+                float scaleX = 25.60f / roadWidthZ; // Clears +/-12.70m highway curbs cleanly
+                float scaleY = 1.65f;                // ~12.45m interior ceiling height
+                float scaleZ = 60.80f / sliceLenX;   // Slight overlap eliminates any ceiling seam between 60m tiles
+
+                var matToSubmesh = new Dictionary<Material, int>();
+                var outMaterials = new List<Material>();
+                var submeshTris = new List<List<int>>();
+                var verts = new List<Vector3>();
+                var normals = new List<Vector3>();
+                var uvs = new List<Vector2>();
+
+                int GetOrCreateSubmesh(Material srcMat)
+                {
+                    if (srcMat != null && matToSubmesh.TryGetValue(srcMat, out int idx))
+                        return idx;
+
+                    Material instMat = BuildInstancedTunnelMaterial(srcMat, outMaterials.Count);
+                    int newIdx = outMaterials.Count;
+                    outMaterials.Add(instMat);
+                    submeshTris.Add(new List<int>());
+                    if (srcMat != null) matToSubmesh[srcMat] = newIdx;
+                    return newIdx;
+                }
+
+                for (int tile = 0; tile < 2; tile++)
+                {
+                    float tileZOffset = tile * 60.0f;
+                    foreach (var (mf, mr) in shellSelected)
+                    {
+                        Mesh src = mf.sharedMesh;
+                        Vector3[] sVerts = src.vertices;
+                        Vector3[] sNorms = src.normals;
+                        Vector2[] sUvs = src.uv;
+                        Matrix4x4 l2w = mf.transform.localToWorldMatrix;
+
+                        int baseVertex = verts.Count;
+                        for (int v = 0; v < sVerts.Length; v++)
+                        {
+                            Vector3 wp = l2w.MultiplyPoint3x4(sVerts[v]);
+                            Vector3 wn = (sNorms != null && v < sNorms.Length)
+                                ? l2w.MultiplyVector(sNorms[v]).normalized
+                                : Vector3.up;
+
+                            // +90 deg Y-rotation (det = +1) mapping +X_fbx -> +Z_unity, -Z_fbx -> +X_unity
+                            float tx = -(wp.z - roadCenterZ) * scaleX;
+                            float ty = (wp.y - roadFloorY) * scaleY;
+                            float tz = (wp.x - sliceMinX) * scaleZ + tileZOffset;
+                            verts.Add(new Vector3(tx, ty, tz));
+
+                            Vector3 tn = new Vector3(-wn.z * scaleX, wn.y * scaleY, wn.x * scaleZ);
+                            if (tn.sqrMagnitude > 1e-6f) tn.Normalize(); else tn = Vector3.up;
+                            normals.Add(tn);
+
+                            uvs.Add((sUvs != null && v < sUvs.Length) ? sUvs[v] : Vector2.zero);
+                        }
+
+                        Material[] sharedMats = mr.sharedMaterials;
+                        for (int sm = 0; sm < src.subMeshCount; sm++)
+                        {
+                            Material srcMat = (sharedMats != null && sm < sharedMats.Length) ? sharedMats[sm] : null;
+                            if (srcMat != null && srcMat.name == "15") continue;
+                            int dstSub = GetOrCreateSubmesh(srcMat);
+                            int[] tris = src.GetTriangles(sm);
+                            var dstList = submeshTris[dstSub];
+                            for (int t = 0; t < tris.Length; t++)
+                                dstList.Add(baseVertex + tris[t]);
+                        }
                     }
                 }
+
+                var mesh = new Mesh { name = "Mesh_Downloaded_Tunnel120m" };
+                if (verts.Count > 65000) mesh.indexFormat = IndexFormat.UInt32;
+                mesh.SetVertices(verts);
+                mesh.SetNormals(normals);
+                mesh.SetUVs(0, uvs);
+                mesh.subMeshCount = submeshTris.Count;
+                for (int i = 0; i < submeshTris.Count; i++)
+                    mesh.SetTriangles(submeshTris[i], i);
+                mesh.RecalculateBounds();
+
+                tunnelMaterials = outMaterials.ToArray();
+
+                // Build single 60m bank containing ALL 4 original Tube011..Tube014 overhead ventilation fans
+                // (preserves full 3D fan hubs, blades, shrouds & mounts with tight 1.5cm sub-cm weld for 70+ VR FPS)
+                tunnelFanMesh = BuildOriginalTunnelFansBankMesh(fanSelected, roadCenterZ, roadFloorY, sliceMinX, scaleX, scaleY, scaleZ, out tunnelFanMaterial);
+
+                return SaveMeshAsset(mesh, $"{MeshOutDir}/Mesh_Downloaded_Tunnel120m.asset");
             }
-
-            // Glowing green emergency EXIT doorway & sign on right tunnel wall at z = 60m (Submesh 4)
-            mb.AddBox(new Vector3(halfW - 0.12f, 2.0f, 60f), new Vector3(0.18f, 3.2f, 1.8f), fanCol, 0);
-            mb.AddBox(new Vector3(halfW - 0.22f, 3.9f, 60f), new Vector3(0.16f, 0.42f, 1.2f), Color.white, 4);
-
-            return SaveMeshAsset(mb.ToMesh("Mesh_Landmark_TunnelSegment"), $"{MeshOutDir}/Mesh_Landmark_TunnelSegment.asset");
+            finally
+            {
+                Object.DestroyImmediate(root);
+            }
         }
 
-        private static Mesh BuildMountainTunnelPortalMesh()
+        private static Mesh BuildOriginalTunnelFansBankMesh(
+            List<(MeshFilter mf, MeshRenderer mr)> fanSelected,
+            float roadCenterZ, float roadFloorY, float sliceMinX,
+            float scaleX, float scaleY, float scaleZ,
+            out Material fanMaterial)
         {
-            var mb = new MiniMeshBuilder();
-            Color col = new Color(0.55f, 0.56f, 0.58f, 1f);
-            Color dark = new Color(0.38f, 0.40f, 0.42f, 1f);
+            fanMaterial = null;
+            if (fanSelected == null || fanSelected.Count == 0) return null;
 
-            // Massive architectural concrete portal retaining wall & mountain collar
-            mb.AddBox(new Vector3(-16.2f, 7.5f, 0f), new Vector3(5.4f, 15.0f, 6.5f), col, 0);
-            mb.AddBox(new Vector3(16.2f, 7.5f, 0f), new Vector3(5.4f, 15.0f, 6.5f), col, 0);
-            // Overhead concrete lintel arch beam
-            mb.AddBox(new Vector3(0f, 14.5f, 0f), new Vector3(38.0f, 4.6f, 6.5f), dark, 0);
-            // Wing retaining walls flaring outward into mountain cliffside
-            mb.AddBox(new Vector3(-23.5f, 5.0f, -2.5f), new Vector3(10.0f, 10.0f, 3.5f), col, 0);
-            mb.AddBox(new Vector3(23.5f, 5.0f, -2.5f), new Vector3(10.0f, 10.0f, 3.5f), col, 0);
+            Material srcFanMat = null;
+            foreach (var (_, mr) in fanSelected)
+            {
+                if (mr.sharedMaterial != null) { srcFanMat = mr.sharedMaterial; break; }
+            }
+            fanMaterial = BuildInstancedTunnelMaterial(srcFanMat, 12);
 
-            return SaveMeshAsset(mb.ToMesh("Mesh_Landmark_TunnelPortal"), $"{MeshOutDir}/Mesh_Landmark_TunnelPortal.asset");
+            const float cellSize = 0.040f; // 4.0cm spatial weld trims excess fan tris (~34k/bank) while keeping shrouds, hubs & blades crisp
+            float invCell = 1f / cellSize;
+
+            var cellToIdx = new Dictionary<long, int>(32768);
+            var sumVerts = new List<Vector3>(32768);
+            var sumNorms = new List<Vector3>(32768);
+            var sumUvs = new List<Vector2>(32768);
+            var cellCounts = new List<int>(32768);
+            var outTris = new List<int>(65536);
+
+            foreach (var (mf, mr) in fanSelected)
+            {
+                Mesh src = mf.sharedMesh;
+                Vector3[] sVerts = src.vertices;
+                Vector3[] sNorms = src.normals;
+                Vector2[] sUvs = src.uv;
+                Matrix4x4 l2w = mf.transform.localToWorldMatrix;
+
+                int[] remap = new int[sVerts.Length];
+                for (int v = 0; v < sVerts.Length; v++)
+                {
+                    Vector3 wp = l2w.MultiplyPoint3x4(sVerts[v]);
+                    Vector3 wn = (sNorms != null && v < sNorms.Length) ? l2w.MultiplyVector(sNorms[v]).normalized : Vector3.up;
+
+                    float tx = -(wp.z - roadCenterZ) * scaleX;
+                    float ty = (wp.y - roadFloorY) * scaleY;
+                    float tz = (wp.x - sliceMinX) * scaleZ;
+                    Vector3 p = new Vector3(tx, ty, tz);
+
+                    Vector3 tn = new Vector3(-wn.z * scaleX, wn.y * scaleY, wn.x * scaleZ);
+                    if (tn.sqrMagnitude > 1e-6f) tn.Normalize(); else tn = Vector3.up;
+                    Vector2 uv = (sUvs != null && v < sUvs.Length) ? sUvs[v] : Vector2.zero;
+
+                    long kx = (long)Mathf.RoundToInt(p.x * invCell) + 50000L;
+                    long ky = (long)Mathf.RoundToInt(p.y * invCell) + 50000L;
+                    long kz = (long)Mathf.RoundToInt(p.z * invCell) + 50000L;
+                    long key = (kx & 0xFFFFFL) | ((ky & 0xFFFFFL) << 20) | ((kz & 0xFFFFFL) << 40);
+
+                    if (!cellToIdx.TryGetValue(key, out int idx))
+                    {
+                        idx = sumVerts.Count;
+                        cellToIdx[key] = idx;
+                        sumVerts.Add(p);
+                        sumNorms.Add(tn);
+                        sumUvs.Add(uv);
+                        cellCounts.Add(1);
+                    }
+                    else
+                    {
+                        sumVerts[idx] += p;
+                        sumNorms[idx] += tn;
+                        sumUvs[idx] += uv;
+                        cellCounts[idx]++;
+                    }
+                    remap[v] = idx;
+                }
+
+                int[] tris = src.triangles;
+                for (int t = 0; t + 2 < tris.Length; t += 3)
+                {
+                    int i0 = remap[tris[t]];
+                    int i1 = remap[tris[t + 1]];
+                    int i2 = remap[tris[t + 2]];
+                    if (i0 == i1 || i1 == i2 || i2 == i0) continue;
+                    outTris.Add(i0);
+                    outTris.Add(i1);
+                    outTris.Add(i2);
+                }
+            }
+
+            var finalVerts = new Vector3[sumVerts.Count];
+            var finalNorms = new Vector3[sumVerts.Count];
+            var finalUvs = new Vector2[sumVerts.Count];
+            for (int i = 0; i < sumVerts.Count; i++)
+            {
+                float inv = 1f / cellCounts[i];
+                finalVerts[i] = sumVerts[i] * inv;
+                Vector3 n = sumNorms[i];
+                finalNorms[i] = n.sqrMagnitude > 1e-6f ? n.normalized : Vector3.up;
+                finalUvs[i] = sumUvs[i] * inv;
+            }
+
+            var fanMesh = new Mesh { name = "Mesh_Downloaded_TunnelFans" };
+            if (finalVerts.Length > 65000) fanMesh.indexFormat = IndexFormat.UInt32;
+            fanMesh.vertices = finalVerts;
+            fanMesh.normals = finalNorms;
+            fanMesh.uv = finalUvs;
+            fanMesh.SetTriangles(outTris, 0);
+            fanMesh.RecalculateBounds();
+            return SaveMeshAsset(fanMesh, $"{MeshOutDir}/Mesh_Downloaded_TunnelFans.asset");
+        }
+
+        private static Material BuildInstancedTunnelMaterial(Material srcMat, int fallbackIdx)
+        {
+            string rawName = srcMat != null ? srcMat.name : $"Part{fallbackIdx}";
+            string safeName = System.Text.RegularExpressions.Regex.Replace(rawName, @"[^A-Za-z0-9_\-]", "_");
+            string path = $"{MatOutDir}/Mat_DownloadedTunnel_{safeName}.mat";
+
+            Shader tunnelShader = Shader.Find("EndlessCarDriving/URP_TunnelInterior")
+                ?? Shader.Find("Universal Render Pipeline/Lit")
+                ?? Shader.Find("Standard");
+            Material mat = AssetDatabase.LoadAssetAtPath<Material>(path);
+            if (mat == null)
+            {
+                mat = new Material(tunnelShader);
+                AssetDatabase.CreateAsset(mat, path);
+            }
+            else if (mat.shader != tunnelShader)
+            {
+                mat.shader = tunnelShader;
+            }
+
+            Texture baseTex = null;
+            Color baseCol = new Color(0.56f, 0.58f, 0.62f, 1f);
+            float metallic = 0.08f;
+            float smoothness = 0.24f;
+
+            if (srcMat != null)
+            {
+                if (srcMat.HasProperty("_BaseMap")) baseTex = srcMat.GetTexture("_BaseMap");
+                if (baseTex == null && srcMat.HasProperty("_MainTex")) baseTex = srcMat.GetTexture("_MainTex");
+                if (srcMat.HasProperty("_BaseColor")) baseCol = srcMat.GetColor("_BaseColor");
+                else if (srcMat.HasProperty("_Color")) baseCol = srcMat.GetColor("_Color");
+            }
+
+            string lower = rawName.ToLowerInvariant();
+            bool isLight = lower.Contains("isik");
+            bool isMetal = lower.Contains("12") || lower.Contains("13") || lower.Contains("white_metal") || lower.StartsWith("part");
+            if (isMetal)
+            {
+                baseCol = new Color(0.55f, 0.58f, 0.63f, 1f);
+                metallic = 0.36f;
+                smoothness = 0.44f;
+            }
+            else if (!isLight)
+            {
+                // Keep tunnel walls/curbs shaded like sheltered concrete rather than blown-out daylight white
+                baseCol = new Color(baseCol.r * 0.66f, baseCol.g * 0.68f, baseCol.b * 0.72f, 1f);
+            }
+            if (lower == "8") { baseCol = new Color(0.30f, 0.32f, 0.36f, 1f); metallic = 0.38f; smoothness = 0.40f; }
+
+            if (mat.HasProperty("_BaseMap")) mat.SetTexture("_BaseMap", baseTex);
+            if (mat.HasProperty("_BaseColor")) mat.SetColor("_BaseColor", isLight ? new Color(1f, 0.94f, 0.80f, 1f) : baseCol);
+            if (mat.HasProperty("_Metallic")) mat.SetFloat("_Metallic", metallic);
+            if (mat.HasProperty("_Smoothness")) mat.SetFloat("_Smoothness", smoothness);
+            if (mat.HasProperty("_IsEmissiveLight")) mat.SetFloat("_IsEmissiveLight", isLight ? 1f : 0f);
+            if (mat.HasProperty("_AmbientFloor")) mat.SetFloat("_AmbientFloor", isMetal ? 0.25f : 0.21f);
+            if (mat.HasProperty("_LampPoolStrength")) mat.SetFloat("_LampPoolStrength", 0.68f);
+
+            if (isLight)
+            {
+                mat.EnableKeyword("_EMISSION");
+                if (mat.HasProperty("_EmissionColor"))
+                    mat.SetColor("_EmissionColor", new Color(1.0f, 0.91f, 0.76f, 1f) * 1.65f);
+            }
+            else
+            {
+                mat.DisableKeyword("_EMISSION");
+                if (mat.HasProperty("_EmissionColor"))
+                    mat.SetColor("_EmissionColor", Color.black);
+            }
+
+            mat.enableInstancing = true;
+            EditorUtility.SetDirty(mat);
+            return mat;
         }
 
         // =====================================================================

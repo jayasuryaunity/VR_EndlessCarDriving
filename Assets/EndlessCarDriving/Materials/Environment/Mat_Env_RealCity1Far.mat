@@ -35,6 +35,10 @@ Material:
         m_Texture: {fileID: 18700000, guid: 77b90a90d54b1fc4d86063fb857216ef, type: 2}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _InteriorAtlas:
+        m_Texture: {fileID: 0}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _BumpScale: 0.75
