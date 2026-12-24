@@ -116,7 +116,7 @@ Material:
     - _Glossiness: 1
     - _GlossyReflections: 1
     - _Metallic: 0
-    - _MipBias: -0.45
+    - _MipBias: 0
     - _Mode: 0
     - _OcclusionStrength: 1
     - _Parallax: 0.02

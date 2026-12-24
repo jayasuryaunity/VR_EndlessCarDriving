@@ -17,10 +17,10 @@ namespace EndlessCarDriving.Vehicle
         [SerializeField] private MeshRenderer rightMirrorRenderer;
 
         [Header("Mirror Render Settings")]
-        [SerializeField] private int centerWidth = 320;
-        [SerializeField] private int centerHeight = 104;
-        [SerializeField] private int sideWidth = 192;
-        [SerializeField] private int sideHeight = 144;
+        [SerializeField] private int centerWidth = 512;
+        [SerializeField] private int centerHeight = 168;
+        [SerializeField] private int sideWidth = 256;
+        [SerializeField] private int sideHeight = 192;
         [SerializeField] private float mirrorFarClip = 88f;
         [SerializeField] private bool staggerSideMirrors = true;
         [SerializeField] private Shader mirrorShaderAsset;
@@ -194,7 +194,7 @@ namespace EndlessCarDriving.Vehicle
             cam.farClipPlane = mirrorFarClip;
             cam.cullingMask = cullingMask;
             cam.allowHDR = false;
-            cam.allowMSAA = false;
+            cam.allowMSAA = true;
             cam.depth = -5f;
             cam.enabled = true;
 
@@ -209,6 +209,7 @@ namespace EndlessCarDriving.Vehicle
             rt.name = $"RT_{camName}";
             rt.filterMode = FilterMode.Bilinear;
             rt.wrapMode = TextureWrapMode.Clamp;
+            rt.antiAliasing = 2;
             rt.Create();
             cam.targetTexture = rt;
 
@@ -280,6 +281,12 @@ namespace EndlessCarDriving.Vehicle
             var mf = mr.GetComponent<MeshFilter>();
             if (mf == null || mf.sharedMesh == null) return;
             Mesh mesh = mf.sharedMesh;
+            if (!mesh.isReadable)
+            {
+                // The Editor can still read such meshes, so this only breaks in builds: every pixel samples one texel.
+                Debug.LogError($"[VehicleRearMirrorSystem] '{mesh.name}' needs Read/Write enabled in its model import settings; the mirror will show a flat colour.");
+                return;
+            }
             Vector3[] verts = mesh.vertices;
             Vector3[] norms = mesh.normals;
             if (verts == null || verts.Length == 0) return;

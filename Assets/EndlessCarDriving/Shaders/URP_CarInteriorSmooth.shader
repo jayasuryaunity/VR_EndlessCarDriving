@@ -16,6 +16,15 @@ Shader "EndlessCarDriving/URP_CarInteriorSmooth"
         _MipBias ("Mip Soft Bias", Range(-0.75, 1.0)) = 0.0
         _UiBacklight ("UI Backlight Boost", Range(0, 2.5)) = 0.0
         _EmissionColor ("Emission Color", Color) = (0, 0, 0, 1)
+
+        [Header(Thin alpha detail such as stitching)]
+        _ThinDetail ("Keep Thin Detail At Distance (0/1)", Range(0, 1)) = 0.0
+
+        [Header(Metal trim painted from one atlas swatch)]
+        _TrimUvRect ("Trim Swatch UV (xMin yMin xMax yMax)", Vector) = (0, 0, 0, 0)
+        _TrimColor ("Trim Metal Color", Color) = (0.80, 0.83, 0.88, 1)
+        _TrimMetallic ("Trim Metallic", Range(0, 1)) = 0.0
+        _TrimSmoothness ("Trim Smoothness", Range(0, 1)) = 0.85
     }
 
     SubShader
@@ -32,6 +41,7 @@ Shader "EndlessCarDriving/URP_CarInteriorSmooth"
             Tags { "LightMode" = "UniversalForward" }
 
             HLSLPROGRAM
+            #pragma target 4.5
             #pragma vertex vert
             #pragma fragment frag
             #pragma multi_compile_instancing
@@ -83,6 +93,11 @@ Shader "EndlessCarDriving/URP_CarInteriorSmooth"
                 float  _MipBias;
                 float  _UiBacklight;
                 half4  _EmissionColor;
+                float  _ThinDetail;
+                float4 _TrimUvRect;
+                half4  _TrimColor;
+                float  _TrimMetallic;
+                float  _TrimSmoothness;
             CBUFFER_END
 
             float _EnvNightFactor;
@@ -118,10 +133,30 @@ Shader "EndlessCarDriving/URP_CarInteriorSmooth"
                 half3 albedo = centerTex.rgb * _BaseColor.rgb;
                 half outAlpha = centerTex.a * _BaseColor.a;
 
+                // Door handles and trim strips share the switch atlas but sample a single grey swatch,
+                // so only that swatch becomes metal and the buttons and icons keep their own look.
+                float2 atlasUv = frac(IN.uv);
+                float2 inTrim = step(_TrimUvRect.xy, atlasUv) * step(atlasUv, _TrimUvRect.zw);
+                float trimMask = inTrim.x * inTrim.y * step(0.001, _TrimMetallic);
+                albedo = lerp(albedo, _TrimColor.rgb, (half)trimMask);
+                float surfMetallic = lerp(_Metallic, _TrimMetallic, trimMask);
+                float surfSmoothness = lerp(_Smoothness, _TrimSmoothness, trimMask);
+
                 #ifdef _ALPHATEST_ON
                 if (_AlphaClip > 0.5)
                 {
                     float softAlpha = (float)outAlpha;
+                    float aaAlpha;
+                    if (_ThinDetail > 0.5)
+                    {
+                        // Threads fill about 4% of the texture, so mip averaging drops their alpha below any fixed
+                        // cutoff at seat distance. Compare against the peak alpha each mip still holds instead.
+                        float lod = CALCULATE_TEXTURE2D_LOD(_BaseMap, sampler_BaseMap, IN.uv) + _MipBias;
+                        float peak = clamp(0.25 * exp2((6.0 - lod) * 1.2), 0.10, 0.92);
+                        aaAlpha = smoothstep(0.22, 0.62, softAlpha / peak);
+                    }
+                    else
+                    {
                     // Same foliage derivative + 4-tap neighbor feathering to erase harsh 1-bit edge flicker
                     if (outAlpha > 0.005h && outAlpha < 0.985h)
                     {
@@ -133,7 +168,8 @@ Shader "EndlessCarDriving/URP_CarInteriorSmooth"
                         softAlpha = (float)outAlpha * 0.52 + ((float)tapN + (float)tapS + (float)tapE + (float)tapW) * 0.12;
                     }
                     float fw = clamp(fwidth(softAlpha) * 1.10 + _EdgeSoftness * 0.09, 0.045, 0.30);
-                    float aaAlpha = saturate((softAlpha - _Cutoff) / fw + 0.5);
+                    aaAlpha = saturate((softAlpha - _Cutoff) / fw + 0.5);
+                    }
                     clip(aaAlpha - 0.02);
                     outAlpha = (half)aaAlpha;
                 }
@@ -166,7 +202,7 @@ Shader "EndlessCarDriving/URP_CarInteriorSmooth"
                 float3 dndx = ddx(N);
                 float3 dndy = ddy(N);
                 float variance = saturate((dot(dndx, dndx) + dot(dndy, dndy)) * 0.85 * _SpecularAA);
-                float effectiveSmooth = min(_Smoothness, 0.86) * (1.0 - variance);
+                float effectiveSmooth = min(surfSmoothness, 0.86) * (1.0 - variance);
 
                 Light mainLight = GetMainLight();
                 float3 L = normalize(mainLight.direction);
@@ -177,8 +213,8 @@ Shader "EndlessCarDriving/URP_CarInteriorSmooth"
                 half3 shFill = SampleSH(N) * 0.65h + lerp(_EnvSkyHorizonColor.rgb * 0.24h, _EnvSkyZenithColor.rgb * 0.22h, (half)saturate(N.y * 0.5 + 0.5)) * 0.45h;
                 half3 directFill = (half3)mainLight.color * (half)(wrapNdotL * 0.48);
 
-                half metallic = saturate((half)_Metallic);
-                half uiGlowAmt = saturate((half)_UiBacklight);
+                half metallic = saturate((half)surfMetallic);
+                half uiGlowAmt = saturate((half)(_UiBacklight * (1.0 - trimMask)));
                 half3 diffColor = albedo * (1.0h - metallic) * lerp(1.0h, 0.35h, uiGlowAmt);
                 half3 F0 = lerp(half3(0.04h, 0.04h, 0.04h), albedo, metallic);
                 half NdotV = saturate((half)dot(N, V));
@@ -234,7 +270,7 @@ Shader "EndlessCarDriving/URP_CarInteriorSmooth"
 
                 half lum = dot(albedo, half3(0.2126h, 0.7152h, 0.0722h));
                 half uiMask = smoothstep(0.055h, 0.26h, lum);
-                color += _EmissionColor.rgb + albedo * uiMask * (half)_UiBacklight;
+                color += _EmissionColor.rgb + albedo * uiMask * (half)(_UiBacklight * (1.0 - trimMask));
                 color = MixFog(color, IN.fogFactor);
                 return half4(color, outAlpha);
             }

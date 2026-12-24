@@ -18,6 +18,7 @@ namespace EndlessCarDriving.Environment
         public static HorizonEnvironmentDirector Instance { get; private set; }
 
         private static readonly int EnvNightFactorId = Shader.PropertyToID("_EnvNightFactor");
+        private static readonly int EnvCarZId = Shader.PropertyToID("_EnvCarZ");
         private static readonly int EnvSkyHorizonColorId = Shader.PropertyToID("_EnvSkyHorizonColor");
         private static readonly int EnvSkyZenithColorId = Shader.PropertyToID("_EnvSkyZenithColor");
 
@@ -34,6 +35,9 @@ namespace EndlessCarDriving.Environment
         private static readonly int SkyStarIntensityId = Shader.PropertyToID("_StarIntensity");
         private static readonly int SkyCityGlowColId = Shader.PropertyToID("_CityHorizonGlow");
         private static readonly int SkyCityGlowStrId = Shader.PropertyToID("_CityGlowStrength");
+
+        // Far enough for the distant mountain ranges, which haze hides completely before this
+        private const float DistantViewMeters = 3400f;
 
         [Header("Core References")]
         [SerializeField] private Transform playerCar;
@@ -56,6 +60,7 @@ namespace EndlessCarDriving.Environment
         private EndlessGameManager gm;
         private int lastAnchorSlot = int.MinValue;
         private int[] assignedSlots;
+        private float lastTerrainZ;
 
         private void Awake()
         {
@@ -113,12 +118,24 @@ namespace EndlessCarDriving.Environment
         private void LateUpdate()
         {
             UpdateEnvironmentPlacement(force: false);
+            float pz = playerCar != null ? playerCar.position.z : 0f;
+            bool teleported = Mathf.Abs(pz - lastTerrainZ) > chunkLengthMeters; // retry or quit to menu
+            UpdateTerrain(wait: teleported);
         }
 
         public void ForceRefreshPlacement()
         {
             lastAnchorSlot = int.MinValue;
             UpdateEnvironmentPlacement(force: true);
+            UpdateTerrain(wait: true);
+        }
+
+        private void UpdateTerrain(bool wait)
+        {
+            float pz = playerCar != null ? playerCar.position.z : 0f;
+            lastTerrainZ = pz;
+            Shader.SetGlobalFloat(EnvCarZId, pz);
+            if (proceduralBiomeRuntime != null) proceduralBiomeRuntime.UpdateTerrain(pz, wait);
         }
 
         private void UpdateEnvironmentPlacement(bool force)
@@ -335,8 +352,8 @@ namespace EndlessCarDriving.Environment
             {
                 if (cam == null) continue;
                 // Preserve dedicated short-range UI overlay cameras (farClip <= 12) and mirror cams
-                if (cam.farClipPlane >= 500f && cam.farClipPlane != 1650f)
-                    cam.farClipPlane = 1650f;
+                if (cam.farClipPlane >= 500f)
+                    cam.farClipPlane = DistantViewMeters;
             }
         }
     }

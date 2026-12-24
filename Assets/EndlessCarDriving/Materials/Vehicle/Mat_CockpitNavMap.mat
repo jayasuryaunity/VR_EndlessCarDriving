@@ -30,9 +30,10 @@ Material:
     m_Ints: []
     m_Floats:
     - _Brightness: 1.05
-    - _DockHeight: 0.235
+    - _DockHeight: 0.27
     - _GlassSheen: 0.05
     - _RouteGlow: 1.75
+    - _ScreenAspect: 2.48
     m_Colors: []
   m_BuildTextureStacks: []
   m_AllowLocking: 1

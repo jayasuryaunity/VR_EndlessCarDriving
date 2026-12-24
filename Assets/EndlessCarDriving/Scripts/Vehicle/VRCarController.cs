@@ -633,13 +633,15 @@ namespace EndlessCarDriving.Vehicle
             // Suppress accidental resting-finger brake feather while pulling hard on throttle
             if (throttle > 0.55f && brake < 0.24f) brake = 0f;
 
+            float keyThrottle = 0f;
+            bool keyNitro = false;
 #if ENABLE_INPUT_SYSTEM
             var kb = UnityEngine.InputSystem.Keyboard.current;
             if (kb != null)
             {
-                if (kb.wKey.isPressed || kb.upArrowKey.isPressed) throttle = Mathf.Max(throttle, 1f);
+                if (kb.wKey.isPressed || kb.upArrowKey.isPressed) keyThrottle = 1f;
                 if (kb.sKey.isPressed || kb.downArrowKey.isPressed) brake = Mathf.Max(brake, 1f);
-                if (kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed || kb.spaceKey.isPressed) nitroBtn = true;
+                keyNitro = kb.leftShiftKey.isPressed || kb.rightShiftKey.isPressed || kb.spaceKey.isPressed;
             }
 #endif
 
@@ -653,6 +655,20 @@ namespace EndlessCarDriving.Vehicle
             else
             {
                 attemptedThrottleWithoutWheel = false;
+            }
+
+            // On Windows the keyboard drives the car without a hand on the wheel, so it can be tested without a headset.
+            // Controller triggers still need the wheel grabbed, and Quest builds keep that rule for every input.
+#if UNITY_EDITOR || UNITY_STANDALONE
+            const bool keyboardNeedsWheel = false;
+#else
+            const bool keyboardNeedsWheel = true;
+#endif
+            if (wheelGrabbed || !keyboardNeedsWheel)
+            {
+                throttle = Mathf.Max(throttle, keyThrottle);
+                nitroBtn |= keyNitro;
+                if (keyThrottle > 0f) attemptedThrottleWithoutWheel = false;
             }
         }
 

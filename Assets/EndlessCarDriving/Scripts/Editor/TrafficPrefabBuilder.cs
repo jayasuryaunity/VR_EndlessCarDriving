@@ -100,6 +100,8 @@ namespace EndlessCarDriving.EditorTools
         public static string FinalizeAndWireScene()
         {
             AssetDatabase.Refresh();
+            // The Set2 FBX is missing rims, lamp lenses and glass on several vehicles; put them back after every rebuild
+            TrafficVehicleRepair.RepairAll();
             var allPrefabs = new List<GameObject>();
             foreach (string folder in new[] { PrefabRootDir + "/Set1", PrefabRootDir + "/Set2" })
             {
@@ -108,7 +110,7 @@ namespace EndlessCarDriving.EditorTools
                 foreach (string p in paths)
                 {
                     var go = AssetDatabase.LoadAssetAtPath<GameObject>(p);
-                    if (go != null) allPrefabs.Add(go);
+                    if (go != null && !TrafficVehicleRepair.IsRetired(go.name)) allPrefabs.Add(go);
                 }
             }
             WireScene(allPrefabs);

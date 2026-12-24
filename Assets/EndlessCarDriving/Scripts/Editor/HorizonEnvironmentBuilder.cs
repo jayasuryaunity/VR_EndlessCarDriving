@@ -247,9 +247,9 @@ namespace EndlessCarDriving.EditorTools
             HorizonCity1Builder.BuildRealCityAssets(
                 out Mesh[] _,
                 out Mesh[] _,
-                out Mesh farSkylineMesh,
+                out Mesh _,
                 out Material matRealCityNear,
-                out Material matRealCityFar);
+                out Material _);
             Mesh[] buildingArchetypes = HorizonCity1Builder.BuildIndividualBuildingMeshes();
 
             Mesh pineMesh = SaveMeshAsset(BuildRealPineTreeMesh(), $"{MeshDir}/Mesh_Env_RealPineTree.asset");
@@ -261,8 +261,6 @@ namespace EndlessCarDriving.EditorTools
             Mesh wBeamMesh = SaveMeshAsset(BuildWBeamGuardrailMesh(120f), $"{MeshDir}/Mesh_Env_WBeamGuardrail120m.asset");
             Mesh gantryTrussMesh = SaveMeshAsset(BuildGantryTrussMesh(), $"{MeshDir}/Mesh_Env_HighwayGantryTruss.asset");
             Mesh gantrySignMesh = SaveMeshAsset(BuildGantrySignBoardMesh(), $"{MeshDir}/Mesh_Env_HighwayGantrySign.asset");
-            Mesh mountainMesh = SaveMeshAsset(BuildSculptedMountainTerrainMesh(), $"{MeshDir}/Mesh_Env_MountainRidge.asset");
-            HorizonBiomeBuilder.UpgradeScenicBackdropMountainRidge(mountainMesh);
             Mesh oceanMesh = SaveMeshAsset(BuildCoastalOceanMesh(), $"{MeshDir}/Mesh_Env_CoastalOcean.asset");
             Mesh terrainVergeMesh = SaveMeshAsset(BuildSculptedRoadsideTerrainMesh(120f), $"{MeshDir}/Mesh_Env_RoadsideTerrain120m.asset");
 
@@ -290,12 +288,6 @@ namespace EndlessCarDriving.EditorTools
 
             GameObject oceanGo = CreateMeshObj("CoastalOceanPlane", envRoot.transform, oceanMesh, matOcean, false);
             oceanGo.transform.position = new Vector3(0f, -2.35f, 0f);
-
-            GameObject backdropGo = new GameObject("HorizonBackdropRig");
-            backdropGo.transform.SetParent(envRoot.transform, false);
-            CreateMeshObj("DistantMountainRing", backdropGo.transform, mountainMesh, propLib.matMountainTerrain, false);
-            if (farSkylineMesh != null)
-                CreateMeshObj("FarBaySkyline", backdropGo.transform, farSkylineMesh, matRealCityFar, false);
 
             GameObject probeGo = new GameObject("CarEnvironmentReflectionProbe");
             probeGo.transform.SetParent(envRoot.transform, false);
@@ -342,11 +334,11 @@ namespace EndlessCarDriving.EditorTools
             soBio.FindProperty("chunkLengthMeters").floatValue = 120f;
             soBio.FindProperty("cycleSlotCount").intValue = 52;
 
-            // Lock URP renderScale=1.0 for 70+ VR FPS headroom (saves 17.4% fillrate vs 1.1)
+            // Keep in step with EndlessGameManager.VrRenderScale
             var urp = GraphicsSettings.currentRenderPipeline as UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset;
-            if (urp != null && Mathf.Abs(urp.renderScale - 1.0f) > 0.01f)
+            if (urp != null && Mathf.Abs(urp.renderScale - 1.1f) > 0.01f)
             {
-                urp.renderScale = 1.0f;
+                urp.renderScale = 1.1f;
                 EditorUtility.SetDirty(urp);
             }
             SetObjArray(soBio.FindProperty("chunkRoots"), chunkTransforms);
@@ -410,7 +402,6 @@ namespace EndlessCarDriving.EditorTools
             soDir.FindProperty("chunkLengthMeters").floatValue = 120f;
             soDir.FindProperty("behindChunkOffset").intValue = 2;
             soDir.FindProperty("oceanPlaneTransform").objectReferenceValue = oceanGo.transform;
-            soDir.FindProperty("horizonBackdropTransform").objectReferenceValue = backdropGo.transform;
             var chunksProp = soDir.FindProperty("corridorChunks");
             chunksProp.arraySize = chunkTransforms.Length;
             for (int i = 0; i < chunkTransforms.Length; i++)
@@ -1007,7 +998,8 @@ namespace EndlessCarDriving.EditorTools
                     Vector3 a1 = new Vector3(profile[p + 1].x, profile[p + 1].y, z0);
                     Vector3 b1 = new Vector3(profile[p + 1].x, profile[p + 1].y, z1);
                     Vector3 b0 = new Vector3(profile[p].x, profile[p].y, z1);
-                    mb.AddQuad(a0, a1, b1, b0, Color.white, Vector2.zero, Vector2.up, Vector2.one, Vector2.right);
+                    // Wound so faces point outward; the reverse order culls the road-facing side.
+                    mb.AddQuad(b0, b1, a1, a0, Color.white, Vector2.right, Vector2.one, Vector2.up, Vector2.zero);
                 }
             }
             return mb.ToMesh("Mesh_Env_JerseyBarrier120m");
@@ -1167,69 +1159,6 @@ namespace EndlessCarDriving.EditorTools
                 }
             }
             return mb.ToMesh("Mesh_Env_CoastalOcean");
-        }
-
-        private static Mesh BuildSculptedMountainTerrainMesh()
-        {
-            var mb = new MeshBuilder();
-            // High-resolution 260 x 14 sculpted 3D mountain terrain grid curving around coastal horizon
-            int segAng = 260;
-            int segDepth = 12;
-            float rMin = 880f, rMax = 1520f;
-            float startDeg = -142f, endDeg = 136f;
-
-            Vector3[,] grid = new Vector3[segAng + 1, segDepth + 1];
-            Color[,] cols = new Color[segAng + 1, segDepth + 1];
-
-            for (int ia = 0; ia <= segAng; ia++)
-            {
-                float ta = ia / (float)segAng;
-                float deg = Mathf.Lerp(startDeg, endDeg, ta);
-                float rad = deg * Mathf.Deg2Rad;
-                // Keep open ocean bay notch between +16 and +78 deg cleanly submerged
-                float seaNotch = 1f - 0.94f * Mathf.Exp(-Mathf.Pow((deg - 44f) / 26f, 2f));
-
-                for (int id = 0; id <= segDepth; id++)
-                {
-                    float td = id / (float)segDepth;
-                    float r = Mathf.Lerp(rMin, rMax, td);
-                    // Profile peaks near td = 0.62 and slopes down softly at front/back skirts
-                    float depthBell = Mathf.Sin(Mathf.Pow(td, 0.78f) * Mathf.PI);
-
-                    float r1 = 1f - Mathf.Abs(Mathf.Sin(rad * 4.5f + 1.7f));
-                    float r2 = 1f - Mathf.Abs(Mathf.Sin(rad * 11.2f - 2.4f));
-                    float r3 = 1f - Mathf.Abs(Mathf.Sin(rad * 24.5f + 3.8f));
-                    float ridge = (r1 * 0.52f + r2 * 0.30f + r3 * 0.18f);
-                    float spur = Mathf.Sin(td * 7.5f + rad * 18.0f) * 28f * depthBell;
-
-                    float y = -16f + (ridge * 320f * depthBell + spur) * seaNotch;
-                    grid[ia, id] = new Vector3(Mathf.Sin(rad) * r, y, Mathf.Cos(rad) * r);
-
-                    float elevT = Mathf.Clamp01(y / 240f);
-                    Color foothill = new Color(0.24f, 0.34f, 0.24f, 0f);
-                    Color rocky = new Color(0.48f, 0.50f, 0.54f, 0f);
-                    Color crest = new Color(0.76f, 0.78f, 0.84f, 0f);
-                    cols[ia, id] = elevT < 0.55f ? Color.Lerp(foothill, rocky, elevT / 0.55f) : Color.Lerp(rocky, crest, (elevT - 0.55f) / 0.45f);
-                }
-            }
-
-            for (int ia = 0; ia < segAng; ia++)
-            {
-                for (int id = 0; id < segDepth; id++)
-                {
-                    Vector3 p00 = grid[ia, id];
-                    Vector3 p10 = grid[ia + 1, id];
-                    Vector3 p11 = grid[ia + 1, id + 1];
-                    Vector3 p01 = grid[ia, id + 1];
-                    // CW from origin looking toward +Z: bottom-left -> top-left -> top-right -> bottom-right
-                    mb.AddQuad(p00, p01, p11, p10, cols[ia, id], Vector2.zero, Vector2.up, Vector2.one, Vector2.right);
-                }
-            }
-
-            Mesh m = mb.ToMesh("Mesh_Env_MountainRidge");
-            m.RecalculateNormals();
-            m.RecalculateTangents();
-            return m;
         }
 
         private static Mesh BuildTowerMesh(string meshName, TowerStyle style, float seedNorm)

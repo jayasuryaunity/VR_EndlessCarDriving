@@ -546,19 +546,27 @@ namespace EndlessCarDriving.Core
             }
         }
 
+        private const float VrRenderScale = 1.1f;
+
         private static void ConfigureQuestPerformance()
         {
+            // 8x MSAA is only for PC (Link); 4x is the practical ceiling on the Quest GPU.
+            bool standaloneQuest = Application.platform == RuntimePlatform.Android;
+            int msaa = standaloneQuest ? 4 : 8;
+            // 72 Hz leaves 13.9 ms per frame against 11.1 ms at 90 Hz, which pays for the higher render scale.
+            float maxRefresh = standaloneQuest ? 72f : 90f;
+
             QualitySettings.vSyncCount = 0;
-            QualitySettings.antiAliasing = 4;
+            QualitySettings.antiAliasing = msaa;
             QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;
-            Application.targetFrameRate = 90;
+            Application.targetFrameRate = (int)maxRefresh;
             Time.fixedDeltaTime = 1f / 72f;
             Time.maximumDeltaTime = 0.1f;
 
             if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset urpAsset)
             {
-                urpAsset.renderScale = 1.0f;
-                urpAsset.msaaSampleCount = 4;
+                urpAsset.renderScale = VrRenderScale;
+                urpAsset.msaaSampleCount = msaa;
                 urpAsset.supportsHDR = false;
                 urpAsset.shadowCascadeCount = 1; // Single cascade within 24m halves shadow-pass cost cleanly
                 urpAsset.shadowDistance = 24f;
@@ -575,10 +583,10 @@ namespace EndlessCarDriving.Core
                     var uac = cam.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
                     if (uac != null)
                     {
-                        // Hardware 4x MSAA + lightweight SMAA Low (Bloom remains OFF) gives silky edges at high VR FPS
+                        // MSAA only: SMAA on top measured slightly more edge flicker under head motion and adds
+                        // full-screen passes per eye. Post-processing stays on for tonemapping and nitro effects.
                         uac.renderPostProcessing = true;
-                        uac.antialiasing = UnityEngine.Rendering.Universal.AntialiasingMode.SubpixelMorphologicalAntiAliasing;
-                        uac.antialiasingQuality = UnityEngine.Rendering.Universal.AntialiasingQuality.Low;
+                        uac.antialiasing = UnityEngine.Rendering.Universal.AntialiasingMode.None;
                     }
                 }
             }
@@ -593,7 +601,7 @@ namespace EndlessCarDriving.Core
                     OVRManager.suggestedCpuPerfLevel = OVRManager.ProcessorPerformanceLevel.SustainedHigh;
                     OVRManager.suggestedGpuPerfLevel = OVRManager.ProcessorPerformanceLevel.SustainedHigh;
 
-                    UnityEngine.XR.XRSettings.eyeTextureResolutionScale = 1.0f;
+                    UnityEngine.XR.XRSettings.eyeTextureResolutionScale = VrRenderScale;
 
                     var disp = OVRManager.display;
                     if (disp != null)
@@ -604,7 +612,7 @@ namespace EndlessCarDriving.Core
                             float best = 72f;
                             for (int i = 0; i < freqs.Length; i++)
                             {
-                                if (freqs[i] >= 72f && freqs[i] <= 90f && freqs[i] > best)
+                                if (freqs[i] >= 72f && freqs[i] <= maxRefresh + 0.5f && freqs[i] > best)
                                     best = freqs[i];
                             }
                             disp.displayFrequency = best;

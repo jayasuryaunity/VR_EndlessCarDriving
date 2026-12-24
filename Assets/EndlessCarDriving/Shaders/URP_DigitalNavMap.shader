@@ -4,7 +4,8 @@ Shader "EndlessCarDriving/URP_DigitalNavMap"
     {
         _DockTex ("Bottom Navigation Dock (Material_8)", 2D) = "black" {}
         _Brightness ("Display Brightness", Range(0.5, 2.5)) = 1.05
-        _DockHeight ("Bottom Dock Height", Range(0.08, 0.30)) = 0.235
+        _DockHeight ("Bottom Dock Height", Range(0.08, 0.35)) = 0.27
+        _ScreenAspect ("Physical Screen Width / Height", Float) = 2.48
         _RouteGlow ("Route Glow Intensity", Range(0.5, 3.0)) = 1.75
         _GlassSheen ("Glass Reflection Sheen", Range(0, 0.4)) = 0.05
     }
@@ -53,6 +54,7 @@ Shader "EndlessCarDriving/URP_DigitalNavMap"
                 float4 _DockTex_ST;
                 float  _Brightness;
                 float  _DockHeight;
+                float  _ScreenAspect;
                 float  _RouteGlow;
                 float  _GlassSheen;
             CBUFFER_END
@@ -96,10 +98,23 @@ Shader "EndlessCarDriving/URP_DigitalNavMap"
                 return (sin(phase) * 18.0 + sin(phase * 0.45 + 1.1) * 9.0) * farWeight;
             }
 
+            // Ground metres across the full screen width, per metre of view depth. A constant ratio is a true
+            // perspective camera, so the road narrows with distance instead of looking pulled sideways.
+            #define NAV_VIEW_WIDTH 1.30
+
+            // Ground point -> (uv.x, map-space y), the inverse of the projection in RenderNavViewport
+            float2 GroundToScreen(float gx, float gz)
+            {
+                float depth = gz + 17.8;
+                return float2(0.5 + gx / (NAV_VIEW_WIDTH * depth), 0.805 - 14.5 / depth);
+            }
+
             half3 RenderNavViewport(float2 uv)
             {
                 float dockH = max(0.05, _DockHeight);
                 float my = (uv.y - dockH) / (1.0 - dockH);
+                // Scales (uv.x, my) offsets to equal physical units (screen heights) so markers keep their shape
+                float2 toPhysical = float2(_ScreenAspect, 1.0 - dockH);
 
                 // Deep OLED dark-mode twilight sky & tight crisp horizon glow (linear-calibrated!)
                 half3 zenithCol  = half3(0.004h, 0.007h, 0.014h);
@@ -110,7 +125,7 @@ Shader "EndlessCarDriving/URP_DigitalNavMap"
                     half3 sky = lerp(horizonCol, zenithCol, (half)pow(st, 0.55));
 
                     // Soft distant highway gantry / skyline beacon cluster near curved vanishing point
-                    float endX = clamp(0.5 + HighwayCurveX(360.0) * 0.0022, 0.25, 0.75);
+                    float endX = clamp(0.5 + HighwayCurveX(360.0) * 0.0020, 0.25, 0.75);
                     float hx = uv.x - endX;
                     float glowCluster = exp(-hx * hx * 110.0) * exp(-st * st * 32.0);
                     float pins = smoothstep(0.58, 0.95, sin(uv.x * 165.0) * 0.5 + 0.5) * exp(-abs(hx - 0.02) * 20.0) * exp(-st * 26.0);
@@ -124,9 +139,10 @@ Shader "EndlessCarDriving/URP_DigitalNavMap"
                 float gz = 14.5 / denom - 17.8; // ~0.2m near bottom to ~580m at horizon
                 float farFade = 1.0 - smoothstep(140.0, 440.0, gz);
                 float horizBlend = smoothstep(155.0, 410.0, gz);
-                float gx = (uv.x - 0.5) * (28.0 + gz * 0.44);
+                float gx = (uv.x - 0.5) * NAV_VIEW_WIDTH * (gz + 17.8);
 
                 float worldZ = gz + _NavScrollZ;
+                float2 groundPx = fwidth(float2(gx, gz)); // ground metres covered by one pixel
                 float curveX = HighwayCurveX(gz);
                 float dx = gx - curveX;
                 float absDx = abs(dx);
@@ -157,9 +173,11 @@ Shader "EndlessCarDriving/URP_DigitalNavMap"
                         groundCol += half3(0.004h, 0.006h, 0.010h);
 
                     // Crisp vector cross-streets & local side streets (thin clean dark-mode cartography lines)
-                    float lineDist = min(abs(blockF.x - 0.5), abs(blockF.y - 0.5));
-                    float aaGrid = max(0.007, fwidth(blockF.x) + fwidth(blockF.y));
-                    float localStreet = 1.0 - smoothstep(0.010, 0.010 + aaGrid * 1.3, lineDist);
+                    // Each direction fades out before its spacing gets close to a pixel, so the horizon does not shimmer
+                    float2 gridPx = groundPx * float2(0.038, 0.032);
+                    float2 streets = 1.0 - smoothstep(0.010, 0.010 + max(0.007, gridPx) * 1.3, abs(blockF - 0.5));
+                    streets *= 1.0 - smoothstep(0.06, 0.28, gridPx);
+                    float localStreet = max(streets.x, streets.y);
 
                     // Smooth curved highway exit/on-ramp loops branching every 160m
                     float rampCycleZ = frac(worldZ * 0.00625) * 160.0 - 80.0;
@@ -209,6 +227,7 @@ Shader "EndlessCarDriving/URP_DigitalNavMap"
 
                 float laneSep = min(abs(dx), min(abs(dx + 5.27), abs(dx - 5.27)));
                 float dashMask = smoothstep(0.18, 0.25, abs(frac(worldZ * 0.055) - 0.5));
+                dashMask = lerp(dashMask, 0.55, smoothstep(0.08, 0.35, groundPx.y * 0.055));
                 float laneLine = (1.0 - smoothstep(0.16, 0.16 + aaRoad * 1.2, laneSep)) * dashMask * onRoad;
                 groundCol = lerp(groundCol, half3(0.11h, 0.15h, 0.24h), (half)(laneLine * 0.70 * farFade));
 
@@ -233,6 +252,7 @@ Shader "EndlessCarDriving/URP_DigitalNavMap"
                 groundCol = lerp(groundCol, goldCore, (half)(routeCore * farFade));
                 groundCol = lerp(groundCol, flowCol, (half)(sideEdgeMask * 0.90));
 
+                float screenPx = fwidth(uv.x) * _ScreenAspect; // one pixel in screen heights
                 int tc = (int)min(12.0, max(0.0, _NavTrafficCount));
                 for (int i = 0; i < tc; i++)
                 {
@@ -240,41 +260,37 @@ Shader "EndlessCarDriving/URP_DigitalNavMap"
                     float tz = tv.y;
                     if (tz > 4.0 && tz < 360.0)
                     {
-                        float tx = HighwayCurveX(tz) + tv.x;
-                        float dxT = (gx - tx) * 0.85;
-                        float dzT = (gz - tz) * 0.32;
-                        float dCar = sqrt(dxT * dxT + dzT * dzT);
-                        float pipSize = 1.60 + tz * 0.008;
-                        float pipCore = 1.0 - smoothstep(pipSize * 0.45, pipSize * 0.95, dCar);
-                        float pipAura = exp(-(dCar * dCar) / max(1.0, pipSize * pipSize * 1.8));
+                        // Screen-facing round pip, shrinking with distance
+                        float2 pipPos = GroundToScreen(HighwayCurveX(tz) + tv.x, tz);
+                        float pipSize = clamp(2.9 / (tz + 17.8), 0.013, 0.055);
+                        float dCar = length((float2(uv.x, my) - pipPos) * toPhysical) / pipSize;
+                        float aaPip = clamp(screenPx / pipSize, 0.12, 0.6);
+                        float pipCore = 1.0 - smoothstep(0.62 - aaPip, 0.62 + aaPip, dCar);
+                        float pipAura = exp(-dCar * dCar * 0.55);
+                        float pipFade = 1.0 - smoothstep(140.0, 360.0, tz);
                         half3 pipCol = tv.w > 0.5 ? half3(1.00h, 0.12h, 0.10h) : lerp(half3(0.95h, 0.45h, 0.08h), half3(0.22h, 0.78h, 1.00h), (half)tv.z);
-                        groundCol += pipCol * (half)(pipAura * 0.55 * farFade);
-                        groundCol = lerp(groundCol, half3(0.85h, 0.92h, 1.00h) * pipCol, (half)(pipCore * 0.95 * farFade));
+                        groundCol += pipCol * (half)(pipAura * 0.55 * pipFade);
+                        groundCol = lerp(groundCol, half3(0.85h, 0.92h, 1.00h) * pipCol, (half)(pipCore * 0.95 * pipFade));
                     }
                 }
 
                 // Glowing 3D Cyan Player Navigation Chevron + Bloom
                 {
-                    float px = HighwayCurveX(9.0) + baseRouteLane;
-                    float pz = 9.0;
-                    float rx = gx - px;
-                    float rz = gz - pz;
+                    // Drawn in physical screen space: projected onto the ground it squashes into a wide sliver
+                    float2 arrowPos = GroundToScreen(HighwayCurveX(9.0) + baseRouteLane, 9.0);
+                    float2 r = (float2(uv.x, my) - arrowPos) * toPhysical / float2(0.085, 0.074);
                     float ca = cos(_NavSteerYaw * 0.28);
                     float sa = sin(_NavSteerYaw * 0.28);
-                    float lx = rx * ca - rz * sa;
-                    float lz = rx * sa + rz * ca;
+                    float2 q = float2(r.x * ca - r.y * sa, r.x * sa + r.y * ca);
 
-                    float bloomD = length(float2(lx * 0.34, lz * 0.22));
-                    groundCol += half3(0.06h, 0.52h, 0.85h) * (half)(exp(-bloomD * bloomD * 0.55) * 0.72);
+                    groundCol += half3(0.06h, 0.52h, 0.85h) * (half)(exp(-dot(q, q) * 0.85) * 0.55);
 
-                    float wingHalf = clamp(3.6 - (lz + 2.8) * 0.52, 0.0, 4.2);
-                    float backNotch = -1.6 + abs(lx) * 0.55;
-                    float inArrow = (1.0 - smoothstep(0.0, 0.45, abs(lx) - wingHalf))
-                                  * smoothstep(backNotch - 0.35, backNotch + 0.15, lz)
-                                  * (1.0 - smoothstep(3.4, 3.85, lz));
-                    float outline = (1.0 - smoothstep(0.0, 0.85, abs(lx) - (wingHalf + 0.45)))
-                                  * smoothstep(backNotch - 0.75, backNotch - 0.15, lz)
-                                  * (1.0 - smoothstep(3.85, 4.3, lz));
+                    // Tip at (0,1), wings at (+-0.78,-0.85), rear notch at (0,-0.42)
+                    float side = abs(q.x);
+                    float inside = min((0.78 - side - (q.y + 0.85) * 0.4216) * 0.921, (q.y + 0.42 + side * 0.551) * 0.876);
+                    float aaArrow = max(0.03, fwidth(inside));
+                    float inArrow = smoothstep(-aaArrow, aaArrow, inside);
+                    float outline = smoothstep(-0.13 - aaArrow, -0.13 + aaArrow, inside);
                     groundCol = lerp(groundCol, half3(0.01h, 0.06h, 0.14h), (half)(outline * 0.90));
                     groundCol = lerp(groundCol, half3(0.16h, 0.82h, 1.00h) * 1.35h, (half)inArrow);
                 }
@@ -299,14 +315,32 @@ Shader "EndlessCarDriving/URP_DigitalNavMap"
                     else
                     {
                         float dockV = (uv.y - visStart) / max(0.001, _DockHeight - visStart);
-                        float2 dockUV = float2(lerp(0.002, 0.924, uv.x), lerp(0.002, 0.146, dockV));
-                        half3 dockSample = SAMPLE_TEXTURE2D_BIAS(_DockTex, sampler_DockTex, dockUV, -0.55).rgb;
+
+                        // The atlas strip holds 8 icon + label cells. Each is drawn at one uniform scale in its own
+                        // slot; stretching the whole strip across the screen made it about 2x too wide.
+                        const float labelV0 = 0.0190, labelV1 = 0.0445; // label row in the atlas
+                        const float iconV0 = 0.0830, iconV1 = 0.1265;   // icon row in the atlas
+                        const float rowGap = 0.0080;
+                        float atlasPerUvY = ((labelV1 - labelV0) + rowGap + (iconV1 - iconV0)) / ((_DockHeight - visStart) * 0.84);
+                        float2 atlasScale = float2(atlasPerUvY * _ScreenAspect, atlasPerUvY);
+
+                        float cell = min(7.0, floor(uv.x * 8.0));
+                        float du = (uv.x - (cell + 0.5) * 0.125) * atlasScale.x;
+                        float dv = (dockV - 0.08) * (_DockHeight - visStart) * atlasPerUvY;
+                        float labelH = labelV1 - labelV0;
+                        bool isLabel = dv < labelH + rowGap * 0.5;
+                        float atlasV = isLabel ? labelV0 + dv : iconV0 + dv - labelH - rowGap;
+                        bool inRow = isLabel ? (dv > 0.0 && atlasV < labelV1) : (atlasV > iconV0 && atlasV < iconV1);
 
                         half3 dockBg = half3(0.014h, 0.018h, 0.032h);
+                        // Explicit gradients: atlas UVs jump between cells, which would pick a blurry mip at the seams
+                        half3 dockSample = SAMPLE_TEXTURE2D_GRAD(_DockTex, sampler_DockTex,
+                            float2(0.06836 + cell * 0.10986 + du, atlasV), ddx(uv) * atlasScale, ddy(uv) * atlasScale).rgb;
+                        dockSample *= (inRow && abs(du) < 0.0535) ? 1.0h : 0.0h;
                         col = max(dockBg, dockSample * (half)(_Brightness * 1.15));
 
-                        float destDist = abs(uv.x - 0.068);
-                        float activeUnder = exp(-destDist * destDist * 320.0) * smoothstep(0.28, 0.0, dockV);
+                        float destDist = abs(uv.x - 0.0625);
+                        float activeUnder = exp(-destDist * destDist * 420.0) * smoothstep(0.28, 0.0, dockV);
                         col += half3(0.16h, 0.72h, 1.00h) * (half)(activeUnder * 0.72);
 
                         float divMask = smoothstep(0.90, 0.99, dockV);

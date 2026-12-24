@@ -62,12 +62,15 @@ namespace EndlessCarDriving.Vehicle
 
                 var mf = mr.GetComponent<MeshFilter>();
                 if (mf == null || mf.sharedMesh == null) continue;
-                int tris = mf.sharedMesh.triangles.Length / 3;
+                // GetIndexCount works without Read/Write; Mesh.triangles comes back empty for such meshes in builds
+                long indexCount = 0;
+                for (int s = 0; s < mf.sharedMesh.subMeshCount; s++) indexCount += mf.sharedMesh.GetIndexCount(s);
+                int tris = (int)(indexCount / 3);
                 if (tris < 2500)
                     mr.shadowCastingMode = ShadowCastingMode.Off;
 
                 // Batch purely static trim sub-meshes that have zero scripts/colliders and < 4000 tris
-                if (!protectedAnimated && Application.isPlaying && tris > 0 && tris < 4000 &&
+                if (!protectedAnimated && Application.isPlaying && mf.sharedMesh.isReadable && tris > 0 && tris < 4000 &&
                     mr.sharedMaterials != null && mr.sharedMaterials.Length == 1 &&
                     mr.transform.childCount == 0 && IsPureMeshGameObject(mr.gameObject))
                 {

@@ -9,7 +9,7 @@ namespace EndlessCarDriving.Vehicle
     /// HandGrabInteractable, TouchHandGrabInteractable) as a custom ITransformer.
     /// Supports 1-hand and 2-hand physical wheel rim rotation around the tilted steering column axis,
     /// hover/grab rim glow & controller haptics, realistic speed-dependent self-centering caster torque,
-    /// and Editor-only keyboard assist steering when not grabbed.
+    /// and Windows/Editor keyboard assist steering when not grabbed.
     /// </summary>
     public class VRSteeringWheel : MonoBehaviour, ITransformer
     {
@@ -288,9 +288,10 @@ namespace EndlessCarDriving.Vehicle
                 float assistInput = ReadKeyboardSteerOnly();
                 if (Mathf.Abs(assistInput) > 0.04f)
                 {
-                    float speedFactor = Mathf.Lerp(1.0f, 0.58f, Mathf.Clamp01(Mathf.Abs(forwardSpeedMs) / 65f));
+                    // A key is all-or-nothing, so shrink its lock with speed squared to keep cornering force steady.
+                    float speedFactor = Mathf.Clamp(40f / Mathf.Max(1f, forwardSpeedMs * forwardSpeedMs), 0.045f, 1f);
                     float targetDeg = assistInput * maxWheelRotationDeg * speedFactor;
-                    currentWheelAngle = Mathf.MoveTowards(currentWheelAngle, targetDeg, assistSteerSpeedDeg * dt);
+                    currentWheelAngle = Mathf.MoveTowards(currentWheelAngle, targetDeg, assistSteerSpeedDeg * Mathf.Lerp(0.15f, 1f, speedFactor) * dt);
                 }
                 else
                 {
@@ -445,7 +446,7 @@ namespace EndlessCarDriving.Vehicle
 
         private static float ReadKeyboardSteerOnly()
         {
-#if UNITY_EDITOR && ENABLE_INPUT_SYSTEM
+#if (UNITY_EDITOR || UNITY_STANDALONE) && ENABLE_INPUT_SYSTEM
             var kb = UnityEngine.InputSystem.Keyboard.current;
             if (kb != null)
             {

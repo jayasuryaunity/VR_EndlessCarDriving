@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using Unity.Collections;
 using UnityEngine;
 using UnityEngine.Rendering;
 
@@ -82,26 +83,21 @@ namespace EndlessCarDriving.Environment
         [SerializeField] private Mesh agaveMesh;
         [SerializeField] private Material desertFloraMaterial;
 
-        // Smooth terrain grid per side (balanced for 70+ VR FPS & zero sharp ridges)
+        // Roadside terrain grid per side. HorizonFarTerrain continues the same height field beyond TerrainMaxX.
         private const int GridX = 36;
-        private const int GridZ = 40;
-        private const int SideVertCount = GridX * GridZ;
-        private const int TotalVertCount = SideVertCount * 2;
+        private const int GridZ = 41;
         private const float RoadCurbX = 12.70f;
         private const float TerrainMaxX = 285f;
 
-        // Shared static topology (built once, reused across all 12 chunks)
-        private int[] sharedTriangles;
-        private Vector2[] sharedUVs;
+        private NativeArray<float> terrainColumns;
+        private Material biomeBlendMaterial;
+        private HorizonFarTerrain farTerrain;
 
         private sealed class ChunkPoolState
         {
             public int assignedWorldSlot = int.MinValue;
             public BiomeKind biome = BiomeKind.City;
-            public Mesh terrainMesh;
-            public Vector3[] verts;
-            public Vector3[] norms;
-            public Color[] cols;
+            public HorizonTerrainStrip terrain;
 
             public readonly List<Matrix4x4>[] buildingMatrices = new List<Matrix4x4>[8];
             public readonly List<Matrix4x4> palmMatrices = new List<Matrix4x4>(32);
@@ -217,7 +213,9 @@ namespace EndlessCarDriving.Environment
             EnableInstancing(tunnelFanMaterial);
             if (downloadedTunnelMaterials != null) foreach (var m in downloadedTunnelMaterials) EnableInstancing(m);
 
-            BuildSharedTerrainTopology();
+            biomeBlendMaterial = CreateBiomeBlendMaterial();
+            terrainColumns = BuildTerrainColumns();
+            int[] terrainTriangles = HorizonTerrainStrip.BuildTriangles(terrainColumns.Length, GridZ, distant: false);
 
             int n = chunkRoots != null ? chunkRoots.Length : 0;
             poolStates = new ChunkPoolState[n];
@@ -225,30 +223,71 @@ namespace EndlessCarDriving.Environment
             {
                 var st = new ChunkPoolState
                 {
-                    verts = new Vector3[TotalVertCount],
-                    norms = new Vector3[TotalVertCount],
-                    cols = new Color[TotalVertCount]
+                    terrain = new HorizonTerrainStrip($"ProceduralBiomeMesh_{i:00}", terrainColumns, GridZ, chunkLengthMeters, false, terrainTriangles)
                 };
-
-                var mesh = new Mesh
-                {
-                    name = $"ProceduralBiomeMesh_{i:00}"
-                };
-                mesh.MarkDynamic();
-                mesh.SetVertices(st.verts);
-                mesh.SetNormals(st.norms);
-                mesh.SetColors(st.cols);
-                mesh.SetUVs(0, sharedUVs);
-                mesh.SetTriangles(sharedTriangles, 0, false);
-                st.terrainMesh = mesh;
 
                 if (biomeTerrainFilters != null && i < biomeTerrainFilters.Length && biomeTerrainFilters[i] != null)
                 {
-                    biomeTerrainFilters[i].sharedMesh = mesh;
+                    biomeTerrainFilters[i].sharedMesh = st.terrain.Mesh;
                 }
 
                 poolStates[i] = st;
             }
+
+            if (Application.isPlaying)
+            {
+                farTerrain = gameObject.AddComponent<HorizonFarTerrain>();
+                farTerrain.Initialize(mountainTerrainMaterial, desertTerrainMaterial, biomeBlendMaterial);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (poolStates != null)
+                foreach (ChunkPoolState st in poolStates) st.terrain.Dispose();
+            if (terrainColumns.IsCreated) terrainColumns.Dispose();
+            if (biomeBlendMaterial != null)
+            {
+                if (Application.isPlaying) Destroy(biomeBlendMaterial);
+                else DestroyImmediate(biomeBlendMaterial);
+            }
+        }
+
+        /// <summary>Uploads finished terrain jobs and keeps the distant ranges around the player. Pass wait to finish everything now.</summary>
+        public void UpdateTerrain(float playerZ, bool wait)
+        {
+            EnsureInitialized();
+            for (int i = 0; i < poolStates.Length; i++)
+            {
+                ChunkPoolState st = poolStates[i];
+                if (st.terrain.TryFinish(wait) && st.biome != BiomeKind.City && biomeTerrainRenderers[i] != null)
+                    biomeTerrainRenderers[i].enabled = true;
+            }
+            if (farTerrain != null) farTerrain.Refresh(playerZ, wait);
+        }
+
+        // The alpine material plus the desert textures, used only where the two biomes meet
+        private Material CreateBiomeBlendMaterial()
+        {
+            var m = new Material(mountainTerrainMaterial) { name = "Mat_Env_BiomeBlend (Runtime)", hideFlags = HideFlags.DontSave };
+            m.EnableKeyword("_BIOME_BLEND");
+            m.SetTexture("_DesertFlatAlbedo", desertTerrainMaterial.GetTexture("_PrimaryAlbedo"));
+            m.SetTexture("_DesertSteepAlbedo", desertTerrainMaterial.GetTexture("_SteepAlbedo"));
+            m.SetFloat("_DesertFlatScale", desertTerrainMaterial.GetFloat("_FlatScale"));
+            m.SetFloat("_DesertSteepScale", desertTerrainMaterial.GetFloat("_SteepScale"));
+            return m;
+        }
+
+        private static NativeArray<float> BuildTerrainColumns()
+        {
+            var columns = new NativeArray<float>(GridX + 2, Allocator.Persistent);
+            for (int ix = -1; ix <= GridX; ix++)
+            {
+                float t = ix / (float)(GridX - 1);
+                // Dense next to the highway shoulder, wider towards the outer edge
+                columns[ix + 1] = Mathf.LerpUnclamped(RoadCurbX, TerrainMaxX, Mathf.LerpUnclamped(t, t * Mathf.Abs(t), 0.62f));
+            }
+            return columns;
         }
 
         private static void EnableInstancing(Material mat)
@@ -321,7 +360,11 @@ namespace EndlessCarDriving.Environment
                 biomeTerrainRenderers[poolIdx].gameObject.SetActive(!isCity);
                 if (!isCity)
                 {
-                    biomeTerrainRenderers[poolIdx].sharedMaterial = isDes ? desertTerrainMaterial : mountainTerrainMaterial;
+                    bool touchesDesertJoint = GetBiomeForSlot(worldSlot - 1) == BiomeKind.Mountain && isDes
+                                           || GetBiomeForSlot(worldSlot + 1) == BiomeKind.Desert && isMtn;
+                    biomeTerrainRenderers[poolIdx].sharedMaterial = touchesDesertJoint ? biomeBlendMaterial : isDes ? desertTerrainMaterial : mountainTerrainMaterial;
+                    biomeTerrainRenderers[poolIdx].enabled = false; // shown again by UpdateTerrain once the new mesh is in
+                    st.terrain.Schedule(worldSlot * chunkLengthMeters);
                 }
             }
 
@@ -356,12 +399,10 @@ namespace EndlessCarDriving.Environment
             }
             else if (isFor)
             {
-                RebuildForestTerrain(st, worldSlot);
                 PopulateForestProps(st, worldSlot);
             }
             else if (isMtn)
             {
-                RebuildMountainTerrain(st, worldSlot);
                 PopulateMountainProps(st, worldSlot, isTunnelSpan);
                 if (isTunnelSpan)
                 {
@@ -372,7 +413,6 @@ namespace EndlessCarDriving.Environment
             }
             else if (isDes)
             {
-                RebuildDesertTerrain(st, worldSlot);
                 PopulateDesertProps(st, worldSlot);
             }
         }
@@ -702,317 +742,6 @@ namespace EndlessCarDriving.Environment
         }
 
         // =====================================================================
-        // SHARED HIGH-RES TERRAIN TOPOLOGY
-        // =====================================================================
-        private void BuildSharedTerrainTopology()
-        {
-            sharedUVs = new Vector2[TotalVertCount];
-            var tris = new List<int>((GridX - 1) * (GridZ - 1) * 12);
-
-            for (int side = 0; side < 2; side++)
-            {
-                bool leftSide = side == 0;
-                int baseOffset = side * SideVertCount;
-
-                for (int iz = 0; iz < GridZ; iz++)
-                {
-                    float v = iz / (float)(GridZ - 1);
-                    for (int ix = 0; ix < GridX; ix++)
-                    {
-                        float u = ix / (float)(GridX - 1);
-                        sharedUVs[baseOffset + iz * GridX + ix] = new Vector2(u * 6f, v * 6f);
-                    }
-                }
-
-                for (int iz = 0; iz < GridZ - 1; iz++)
-                {
-                    for (int ix = 0; ix < GridX - 1; ix++)
-                    {
-                        int a = baseOffset + iz * GridX + ix;
-                        int b = baseOffset + (iz + 1) * GridX + ix;
-                        int c = baseOffset + (iz + 1) * GridX + (ix + 1);
-                        int d = baseOffset + iz * GridX + (ix + 1);
-
-                        if (leftSide)
-                        {
-                            // x steps negative -> flip winding so normals face +Y
-                            tris.Add(a); tris.Add(d); tris.Add(c);
-                            tris.Add(a); tris.Add(c); tris.Add(b);
-                        }
-                        else
-                        {
-                            tris.Add(a); tris.Add(b); tris.Add(c);
-                            tris.Add(a); tris.Add(c); tris.Add(d);
-                        }
-                    }
-                }
-            }
-
-            sharedTriangles = tris.ToArray();
-        }
-
-        private static float EvalXFromIndex(int ix)
-        {
-            float t = ix / (float)(GridX - 1);
-            // Non-linear distribution: dense near highway shoulder (12.7m..45m), wide to 285m horizon
-            float curved = Mathf.Lerp(t, t * t, 0.62f);
-            return Mathf.Lerp(RoadCurbX, TerrainMaxX, curved);
-        }
-
-        // =====================================================================
-        // CONTINUOUS WORLD-SPACE DENSE FOREST HIGHWAY TERRAIN (SLOTS 14..23)
-        // =====================================================================
-        private void RebuildForestTerrain(ChunkPoolState st, int worldSlot)
-        {
-            float slotStartZ = worldSlot * chunkLengthMeters;
-            float cyclePos = ((worldSlot % cycleSlotCount) + cycleSlotCount) % cycleSlotCount;
-
-            for (int side = 0; side < 2; side++)
-            {
-                bool leftSide = side == 0;
-                int baseOffset = side * SideVertCount;
-
-                for (int iz = 0; iz < GridZ; iz++)
-                {
-                    float localZ = (iz / (float)(GridZ - 1)) * chunkLengthMeters;
-                    float worldZ = slotStartZ + localZ;
-                    float zEnv = EvalBiomeWorldEnvelope(cyclePos, localZ, 14f, 23f);
-
-                    for (int ix = 0; ix < GridX; ix++)
-                    {
-                        float absX = EvalXFromIndex(ix);
-                        float x = leftSide ? -absX : absX;
-
-                        EvalForestHeight(x, absX, worldZ, zEnv, out float y, out Color col);
-
-                        const float eps = 1.8f;
-                        EvalForestHeight(x + eps, Mathf.Max(RoadCurbX, Mathf.Abs(x + eps)), worldZ, zEnv, out float yxP, out _);
-                        EvalForestHeight(x - eps, Mathf.Max(RoadCurbX, Mathf.Abs(x - eps)), worldZ, zEnv, out float yxM, out _);
-                        EvalForestHeight(x, absX, worldZ + eps, EvalBiomeWorldEnvelope(cyclePos, localZ + eps, 14f, 23f), out float yzP, out _);
-                        EvalForestHeight(x, absX, worldZ - eps, EvalBiomeWorldEnvelope(cyclePos, localZ - eps, 14f, 23f), out float yzM, out _);
-
-                        Vector3 n = new Vector3(-(yxP - yxM) / (2f * eps), 1f, -(yzP - yzM) / (2f * eps)).normalized;
-
-                        int idx = baseOffset + iz * GridX + ix;
-                        st.verts[idx] = new Vector3(x, y, localZ);
-                        st.norms[idx] = n;
-                        st.cols[idx] = col;
-                    }
-                }
-            }
-
-            st.terrainMesh.SetVertices(st.verts);
-            st.terrainMesh.SetNormals(st.norms);
-            st.terrainMesh.SetColors(st.cols);
-            st.terrainMesh.RecalculateBounds();
-        }
-
-        private static void EvalForestHeight(float x, float absX, float worldZ, float zEnv, out float y, out Color col)
-        {
-            if (absX <= 13.0f)
-            {
-                y = 0.14f;
-                col = new Color(0.05f, 0.85f, 0f, 0.88f);
-                return;
-            }
-
-            float shoulderT = SmoothStep01(12.7f, 18.0f, absX);
-            float bankT = SmoothStep01(16.0f, 52.0f, absX);
-            float hillT = SmoothStep01(55.0f, 210.0f, absX);
-
-            float fbm = Fbm4(x * 0.008f + 5.3f, worldZ * 0.008f + 27.1f);
-            float gentleRoll = Fbm3(x * 0.018f - 4.2f, worldZ * 0.018f + 12.6f);
-
-            // Lush mossy forest road bank rising gently into wooded hills (so tall redwoods tower overhead!)
-            float roadBank = bankT * (1.2f + 4.5f * gentleRoll) * zEnv;
-            float forestHills = hillT * (6.0f + 22.0f * fbm) * zEnv;
-            y = Mathf.Lerp(0.14f, shoulderT * 0.35f + roadBank + forestHills, shoulderT);
-
-            float rockWeight = Mathf.Clamp01(hillT * 0.25f);
-            float gravelWeight = 1.0f - SmoothStep01(13.5f, 22.0f, absX);
-            float ao = Mathf.Lerp(0.68f, 0.96f, gentleRoll);
-            col = new Color(rockWeight, gravelWeight, 0f, ao);
-        }
-
-        // =====================================================================
-        // CONTINUOUS WORLD-SPACE MOUNTAIN PASS TERRAIN (SLOTS 24..36)
-        // =====================================================================
-        private void RebuildMountainTerrain(ChunkPoolState st, int worldSlot)
-        {
-            float slotStartZ = worldSlot * chunkLengthMeters;
-            float cyclePos = ((worldSlot % cycleSlotCount) + cycleSlotCount) % cycleSlotCount;
-
-            for (int side = 0; side < 2; side++)
-            {
-                bool leftSide = side == 0;
-                int baseOffset = side * SideVertCount;
-
-                for (int iz = 0; iz < GridZ; iz++)
-                {
-                    float localZ = (iz / (float)(GridZ - 1)) * chunkLengthMeters;
-                    float worldZ = slotStartZ + localZ;
-                    float zEnv = EvalBiomeWorldEnvelope(cyclePos, localZ, 24f, 36f);
-                    float slotPos = cyclePos + localZ / chunkLengthMeters;
-                    bool inTunnel = slotPos >= 28.92f && slotPos <= 32.08f;
-
-                    for (int ix = 0; ix < GridX; ix++)
-                    {
-                        float absX = EvalXFromIndex(ix);
-                        float x = leftSide ? -absX : absX;
-
-                        EvalMountainHeight(x, absX, worldZ, zEnv, inTunnel, out float y, out Color col);
-
-                        const float eps = 1.6f;
-                        EvalMountainHeight(x + eps, Mathf.Max(RoadCurbX, Mathf.Abs(x + eps)), worldZ, zEnv, inTunnel, out float yxP, out _);
-                        EvalMountainHeight(x - eps, Mathf.Max(RoadCurbX, Mathf.Abs(x - eps)), worldZ, zEnv, inTunnel, out float yxM, out _);
-                        EvalMountainHeight(x, absX, worldZ + eps, EvalBiomeWorldEnvelope(cyclePos, localZ + eps, 24f, 36f), inTunnel, out float yzP, out _);
-                        EvalMountainHeight(x, absX, worldZ - eps, EvalBiomeWorldEnvelope(cyclePos, localZ - eps, 24f, 36f), inTunnel, out float yzM, out _);
-
-                        Vector3 n = new Vector3(-(yxP - yxM) / (2f * eps), 1f, -(yzP - yzM) / (2f * eps)).normalized;
-
-                        int idx = baseOffset + iz * GridX + ix;
-                        st.verts[idx] = new Vector3(x, y, localZ);
-                        st.norms[idx] = n;
-                        st.cols[idx] = col;
-                    }
-                }
-            }
-
-            st.terrainMesh.SetVertices(st.verts);
-            st.terrainMesh.SetNormals(st.norms);
-            st.terrainMesh.SetColors(st.cols);
-            st.terrainMesh.RecalculateBounds();
-        }
-
-        private static void EvalMountainHeight(float x, float absX, float worldZ, float zEnv, bool inTunnel, out float y, out Color col)
-        {
-            if (absX <= (inTunnel ? 18.2f : 13.0f))
-            {
-                y = 0.14f;
-                col = new Color(0.15f, 0.90f, 0f, 0.85f);
-                return;
-            }
-
-            float shoulderT = SmoothStep01(inTunnel ? 18.2f : 12.7f, inTunnel ? 24.5f : 19.5f, absX);
-            float midSlopeT = SmoothStep01(17.0f, 75.0f, absX);
-            float peakT = SmoothStep01(42.0f, 225.0f, absX);
-
-            // Domain-warped continuous world-space FBM + broad smooth alpine massifs (zero sharp skyline triangles)
-            float warpX = Fbm3(x * 0.0040f + 7.2f, worldZ * 0.0040f - 3.8f) * 28f;
-            float warpZ = Fbm3(x * 0.0040f - 11.4f, worldZ * 0.0040f + 9.1f) * 28f;
-
-            float fbmBroad = Fbm4((x + warpX) * 0.0052f + 13.7f, (worldZ + warpZ) * 0.0052f + 41.2f);
-            float fbmMid = Fbm3((x + warpX) * 0.0095f - 7.3f, (worldZ + warpZ) * 0.0095f + 19.8f);
-            float microSlope = Fbm3(x * 0.018f + 5.1f, worldZ * 0.018f - 9.4f);
-
-            bool isLeft = x < 0f;
-            float sideScale = isLeft ? 1.0f : (inTunnel ? 0.90f : 0.72f);
-
-            // Sweeping natural alpine foothills -> terraced shoulders -> smooth rounded peaks
-            float roadShoulder = shoulderT * (0.40f + 1.3f * fbmBroad + (inTunnel ? 16.5f : 0f));
-            float foothills = midSlopeT * (5.5f + 16.5f * fbmBroad + 2.8f * microSlope) * zEnv;
-            float alpineMassif = peakT * sideScale * (20.0f + 54.0f * fbmBroad + 18.0f * fbmMid) * zEnv;
-
-            // Gentle scenic side-valleys on the right
-            if (!isLeft && !inTunnel)
-            {
-                float valleyMask = SmoothStep01(0.24f, 0.74f, Fbm3(worldZ * 0.0042f + 2.1f, absX * 0.0028f));
-                alpineMassif *= Mathf.Lerp(0.35f, 1.0f, valleyMask);
-            }
-
-            y = Mathf.Lerp(0.14f, roadShoulder + foothills + alpineMassif, shoulderT);
-
-            float rockWeight = Mathf.Clamp01(fbmMid * 0.72f + peakT * 0.42f - 0.12f + (inTunnel ? 0.25f : 0f));
-            float gravelWeight = 1.0f - SmoothStep01(14f, 30f, absX);
-            float snowWeight = SmoothStep01(48f, 76f, y) * zEnv;
-            float ao = Mathf.Lerp(0.76f, 1.0f, Mathf.Clamp01(fbmBroad * 0.65f + fbmMid * 0.35f));
-            col = new Color(rockWeight, gravelWeight, snowWeight, ao);
-        }
-
-        // =====================================================================
-        // CONTINUOUS WORLD-SPACE RED-ROCK DESERT TERRAIN
-        // =====================================================================
-        private void RebuildDesertTerrain(ChunkPoolState st, int worldSlot)
-        {
-            float slotStartZ = worldSlot * chunkLengthMeters;
-            float cyclePos = ((worldSlot % cycleSlotCount) + cycleSlotCount) % cycleSlotCount;
-
-            for (int side = 0; side < 2; side++)
-            {
-                bool leftSide = side == 0;
-                int baseOffset = side * SideVertCount;
-
-                for (int iz = 0; iz < GridZ; iz++)
-                {
-                    float localZ = (iz / (float)(GridZ - 1)) * chunkLengthMeters;
-                    float worldZ = slotStartZ + localZ;
-                    float zEnv = EvalBiomeWorldEnvelope(cyclePos, localZ, 37f, 49f);
-
-                    for (int ix = 0; ix < GridX; ix++)
-                    {
-                        float absX = EvalXFromIndex(ix);
-                        float x = leftSide ? -absX : absX;
-
-                        EvalDesertHeight(x, absX, worldZ, zEnv, out float y, out Color col);
-
-                        const float eps = 1.6f;
-                        EvalDesertHeight(x + eps, Mathf.Max(RoadCurbX, Mathf.Abs(x + eps)), worldZ, zEnv, out float yxP, out _);
-                        EvalDesertHeight(x - eps, Mathf.Max(RoadCurbX, Mathf.Abs(x - eps)), worldZ, zEnv, out float yxM, out _);
-                        EvalDesertHeight(x, absX, worldZ + eps, EvalBiomeWorldEnvelope(cyclePos, localZ + eps, 37f, 49f), out float yzP, out _);
-                        EvalDesertHeight(x, absX, worldZ - eps, EvalBiomeWorldEnvelope(cyclePos, localZ - eps, 37f, 49f), out float yzM, out _);
-
-                        Vector3 n = new Vector3(-(yxP - yxM) / (2f * eps), 1f, -(yzP - yzM) / (2f * eps)).normalized;
-
-                        int idx = baseOffset + iz * GridX + ix;
-                        st.verts[idx] = new Vector3(x, y, localZ);
-                        st.norms[idx] = n;
-                        st.cols[idx] = col;
-                    }
-                }
-            }
-
-            st.terrainMesh.SetVertices(st.verts);
-            st.terrainMesh.SetNormals(st.norms);
-            st.terrainMesh.SetColors(st.cols);
-            st.terrainMesh.RecalculateBounds();
-        }
-
-        private static void EvalDesertHeight(float x, float absX, float worldZ, float zEnv, out float y, out Color col)
-        {
-            if (absX <= 13.0f)
-            {
-                y = 0.14f;
-                col = new Color(0.10f, 0.92f, 0f, 0.88f);
-                return;
-            }
-
-            float shoulderT = SmoothStep01(12.7f, 19.0f, absX);
-            float duneT = SmoothStep01(17.0f, 75.0f, absX);
-            float rimT = SmoothStep01(85.0f, 240.0f, absX);
-
-            // Domain-warped wind-swept barchan sand dunes (organic multi-octave crests)
-            float warpX = Fbm3(x * 0.011f + 3.1f, worldZ * 0.011f - 7.4f) * 52f;
-            float warpZ = Fbm3(x * 0.011f - 12.2f, worldZ * 0.011f + 5.8f) * 52f;
-
-            float wavePhase = (x + warpX) * 0.024f + (worldZ + warpZ) * 0.015f;
-            float sharpCrest = 1.0f - Mathf.Abs(Mathf.Sin(wavePhase));
-            sharpCrest = Mathf.Pow(sharpCrest, 1.35f) * Mathf.Lerp(0.45f, 1.0f, Fbm3(x * 0.008f + 19f, worldZ * 0.008f - 4f));
-
-            float broadDune = Fbm4(x * 0.007f + 22f, worldZ * 0.007f + 9f);
-            float canyonRim = RidgedFbm4(x * 0.009f - 15f, worldZ * 0.0085f + 31f);
-
-            float desertFloor = duneT * (2.5f + 13.5f * sharpCrest + 9.0f * broadDune) * zEnv;
-            float distantMesas = rimT * (x < 0f ? 1.0f : 0.65f) * (8.0f + 34.0f * canyonRim) * zEnv;
-
-            y = Mathf.Lerp(0.14f, shoulderT * 0.4f + desertFloor + distantMesas, shoulderT);
-
-            float rockWeight = Mathf.Clamp01(rimT * canyonRim * 1.15f + sharpCrest * 0.12f);
-            float gravelWeight = 1.0f - SmoothStep01(14f, 34f, absX);
-            float ao = Mathf.Lerp(0.76f, 1.0f, sharpCrest * 0.5f + broadDune * 0.5f);
-            col = new Color(rockWeight, gravelWeight, 0f, ao);
-        }
-
-        // =====================================================================
         // UNIQUE NON-REPEATING PER-SLOT PROP POPULATORS
         // =====================================================================
         private void PopulateCityProps(ChunkPoolState st, int worldSlot)
@@ -1128,7 +857,8 @@ namespace EndlessCarDriving.Environment
 
                 float absX = Mathf.Lerp(14.8f, i < 14 ? 34f : 56f, (float)rng.NextDouble());
                 float x = left ? -absX : absX;
-                EvalForestHeight(x, absX, worldZ, zEnv, out float gy, out _);
+                float gy = HorizonTerrainField.SampleHeight(x, worldZ);
+                if (gy < -0.5f) continue;
 
                 Quaternion rot = Quaternion.Euler((float)(rng.NextDouble() - 0.5) * 3f, (float)rng.NextDouble() * 360f, (float)(rng.NextDouble() - 0.5) * 3f);
                 if (i < 12)
@@ -1154,7 +884,8 @@ namespace EndlessCarDriving.Environment
                 float zEnv = EvalBiomeWorldEnvelope(cyclePos, localZ, 14f, 23f);
                 float absX = Mathf.Lerp(14.2f, 28f, (float)rng.NextDouble());
                 float x = left ? -absX : absX;
-                EvalForestHeight(x, absX, worldZ, zEnv, out float gy, out _);
+                float gy = HorizonTerrainField.SampleHeight(x, worldZ);
+                if (gy < -0.5f) continue;
 
                 st.bushMatrices[b % 2].Add(Matrix4x4.TRS(
                     new Vector3(x, gy - 0.10f, worldZ),
@@ -1170,7 +901,8 @@ namespace EndlessCarDriving.Environment
                 float zEnv = EvalBiomeWorldEnvelope(cyclePos, localZ, 14f, 23f);
                 float absX = Mathf.Lerp(15.2f, 26f, (float)rng.NextDouble());
                 float x = left ? -absX : absX;
-                EvalForestHeight(x, absX, worldZ, zEnv, out float gy, out _);
+                float gy = HorizonTerrainField.SampleHeight(x, worldZ);
+                if (gy < -0.5f) continue;
                 float s = Mathf.Lerp(1.2f, 2.8f, (float)rng.NextDouble());
                 st.mtnBoulderMatrices[r % 4].Add(Matrix4x4.TRS(
                     new Vector3(x, gy - s * 0.25f, worldZ),
@@ -1199,7 +931,8 @@ namespace EndlessCarDriving.Environment
 
                 float absX = Mathf.Lerp(minClearX, left ? 58f : 48f, (float)rng.NextDouble());
                 float x = left ? -absX : absX;
-                EvalMountainHeight(x, absX, worldZ, zEnv, isTunnelSpan, out float gy, out _);
+                float gy = HorizonTerrainField.SampleHeight(x, worldZ);
+                if (gy < -0.5f) continue;
 
                 int variant = rng.Next(0, 4);
                 float s = Mathf.Lerp(1.8f, 5.2f, (float)rng.NextDouble()) * (0.55f + 0.45f * zEnv);
@@ -1220,8 +953,8 @@ namespace EndlessCarDriving.Environment
 
                 float absX = Mathf.Lerp(minClearX, left ? 95f : 72f, (float)rng.NextDouble());
                 float x = left ? -absX : absX;
-                EvalMountainHeight(x, absX, worldZ, zEnv, isTunnelSpan, out float gy, out _);
-                if (gy < -0.4f || gy > 46f) continue;
+                float gy = HorizonTerrainField.SampleHeight(x, worldZ);
+                if (gy < -0.4f || gy > 70f) continue;
 
                 float scale = Mathf.Lerp(0.84f, 1.38f, (float)rng.NextDouble());
                 Quaternion rot = Quaternion.Euler((float)(rng.NextDouble() - 0.5) * 4f, (float)rng.NextDouble() * 360f, (float)(rng.NextDouble() - 0.5) * 4f);
@@ -1241,7 +974,7 @@ namespace EndlessCarDriving.Environment
 
                 float absX = Mathf.Lerp(minClearX - 0.8f, 44f, (float)rng.NextDouble());
                 float x = left ? -absX : absX;
-                EvalMountainHeight(x, absX, worldZ, zEnv, isTunnelSpan, out float gy, out _);
+                float gy = HorizonTerrainField.SampleHeight(x, worldZ);
                 if (gy < -0.3f) continue;
 
                 int variant = rng.Next(0, 2);
@@ -1286,7 +1019,7 @@ namespace EndlessCarDriving.Environment
                 float archZ = Mathf.Lerp(32f, 88f, (float)rng.NextDouble());
                 bool left = (worldSlot % 2 == 0);
                 float archX = left ? -48f : 48f;
-                EvalDesertHeight(archX, Mathf.Abs(archX), slotStartZ + archZ, 1f, out float gy, out _);
+                float gy = HorizonTerrainField.SampleHeight(archX, slotStartZ + archZ);
                 st.archMatrices.Add(Matrix4x4.TRS(
                     new Vector3(archX, gy - 2.5f, slotStartZ + archZ),
                     Quaternion.Euler(0f, left ? 68f : 108f, 0f),
@@ -1304,7 +1037,8 @@ namespace EndlessCarDriving.Environment
 
                 float absX = Mathf.Lerp(15.5f, 44f, (float)rng.NextDouble());
                 float x = left ? -absX : absX;
-                EvalDesertHeight(x, absX, worldZ, zEnv, out float gy, out _);
+                float gy = HorizonTerrainField.SampleHeight(x, worldZ);
+                if (gy < -0.5f) continue;
 
                 int variant = rng.Next(0, 4);
                 float s = Mathf.Lerp(1.2f, 3.6f, (float)rng.NextDouble());
@@ -1325,7 +1059,8 @@ namespace EndlessCarDriving.Environment
 
                 float absX = Mathf.Lerp(15.2f, 68f, (float)rng.NextDouble());
                 float x = left ? -absX : absX;
-                EvalDesertHeight(x, absX, worldZ, zEnv, out float gy, out _);
+                float gy = HorizonTerrainField.SampleHeight(x, worldZ);
+                if (gy < -0.5f) continue;
 
                 int variant = rng.Next(0, 2);
                 float scale = Mathf.Lerp(0.82f, 1.38f, (float)rng.NextDouble());
@@ -1346,7 +1081,8 @@ namespace EndlessCarDriving.Environment
 
                 float absX = Mathf.Lerp(14.6f, 40f, (float)rng.NextDouble());
                 float x = left ? -absX : absX;
-                EvalDesertHeight(x, absX, worldZ, zEnv, out float gy, out _);
+                float gy = HorizonTerrainField.SampleHeight(x, worldZ);
+                if (gy < -0.5f) continue;
 
                 float scale = Mathf.Lerp(0.75f, 1.35f, (float)rng.NextDouble());
                 st.agaveMatrices.Add(Matrix4x4.TRS(
@@ -1357,7 +1093,7 @@ namespace EndlessCarDriving.Environment
         }
 
         // =====================================================================
-        // CONTINUOUS WORLD-SPACE NOISE MATH (0 GC, SEAMLESS ACROSS CHUNKS)
+        // PROP DENSITY ENVELOPE (thins props out towards the biome joints)
         // =====================================================================
         private float EvalBiomeWorldEnvelope(float cycleSlot, float localZ, float startSlot, float endSlot)
         {
@@ -1370,67 +1106,6 @@ namespace EndlessCarDriving.Environment
         private static float SmoothStep01(float edge0, float edge1, float x)
         {
             return Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(edge0, edge1, x));
-        }
-
-        private static float Fbm3(float x, float y)
-        {
-            float sum = 0f, amp = 0.54f, norm = 0f;
-            for (int o = 0; o < 3; o++)
-            {
-                sum += Mathf.PerlinNoise(x, y) * amp;
-                norm += amp;
-                x = x * 2.03f + 17.1f;
-                y = y * 2.03f - 11.3f;
-                amp *= 0.5f;
-            }
-            return sum / norm;
-        }
-
-        private static float Fbm4(float x, float y)
-        {
-            float sum = 0f, amp = 0.54f, norm = 0f;
-            for (int o = 0; o < 4; o++)
-            {
-                sum += Mathf.PerlinNoise(x, y) * amp;
-                norm += amp;
-                x = x * 2.04f + 23.7f;
-                y = y * 2.04f - 15.9f;
-                amp *= 0.5f;
-            }
-            return sum / norm;
-        }
-
-        private static float SmoothRidgedFbm3(float x, float y)
-        {
-            float sum = 0f, amp = 0.56f, norm = 0f;
-            for (int o = 0; o < 3; o++)
-            {
-                float d = Mathf.PerlinNoise(x, y) * 2.0f - 1.0f;
-                // Smooth C1-continuous rounded alpine ridge (no sharp V-notch or sawtooth aliasing)
-                float n = 1.0f - Mathf.Sqrt(d * d + 0.085f);
-                n = Mathf.Clamp01(n / (1.0f - Mathf.Sqrt(0.085f)));
-                sum += (n * n) * amp;
-                norm += amp;
-                x = x * 1.98f - 13.4f;
-                y = y * 1.98f + 29.2f;
-                amp *= 0.46f;
-            }
-            return sum / norm;
-        }
-
-        private static float RidgedFbm4(float x, float y)
-        {
-            float sum = 0f, amp = 0.54f, norm = 0f;
-            for (int o = 0; o < 4; o++)
-            {
-                float n = 1.0f - Mathf.Abs(Mathf.PerlinNoise(x, y) * 2.0f - 1.0f);
-                sum += (n * n) * amp;
-                norm += amp;
-                x = x * 2.07f - 13.4f;
-                y = y * 2.07f + 29.2f;
-                amp *= 0.5f;
-            }
-            return sum / norm;
         }
     }
 }
