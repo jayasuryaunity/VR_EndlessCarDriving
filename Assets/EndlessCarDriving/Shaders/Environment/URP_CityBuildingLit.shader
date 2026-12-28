@@ -135,9 +135,13 @@ Shader "EndlessCarDriving/URP_CityBuildingLit"
                 float2 bUV = float2(horizM / max(2.0, _AtlasWidthMeters), vertM / max(2.0, _AtlasHeightMeters));
                 float isSideWall = 1.0 - smoothstep(0.55, 0.85, abs(IN.normalOS.y));
 
-                half3 facadeAlbedo = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, bUV).rgb;
-                float3 tNorm = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, bUV), _BumpScale * isSideWall);
-                half4 maskSample = SAMPLE_TEXTURE2D(_MaskMap, sampler_MaskMap, bUV);
+                float camDist = length(IN.positionWS - _WorldSpaceCameraPos);
+                float windowCrisp = 1.0 - smoothstep(260.0, 680.0, camDist);
+                float mipBias = lerp(0.22, 0.75, saturate(camDist / 260.0));
+
+                half3 facadeAlbedo = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, bUV, mipBias).rgb;
+                float3 tNorm = UnpackNormalScale(SAMPLE_TEXTURE2D_BIAS(_BumpMap, sampler_BumpMap, bUV, mipBias), _BumpScale * isSideWall * (1.0 - saturate(camDist / 260.0)));
+                half4 maskSample = SAMPLE_TEXTURE2D_BIAS(_MaskMap, sampler_MaskMap, bUV, mipBias);
 
                 float3 geoN = normalize(IN.normalWS);
                 float3 upRef = abs(geoN.y) < 0.9 ? float3(0, 1, 0) : float3(0, 0, 1);
@@ -149,9 +153,6 @@ Shader "EndlessCarDriving/URP_CityBuildingLit"
                 Light mainLight = GetMainLight();
                 float3 L = normalize(mainLight.direction);
                 float3 H = normalize(L + V);
-
-                float camDist = length(IN.positionWS - _WorldSpaceCameraPos);
-                float windowCrisp = 1.0 - smoothstep(260.0, 680.0, camDist);
 
                 float glassMask = maskSample.r * isSideWall * (1.0 - smoothstep(0.20, 0.35, role));
                 float smoothness = maskSample.g;
@@ -166,26 +167,30 @@ Shader "EndlessCarDriving/URP_CityBuildingLit"
                 half3 stoneAlbedo = lerp(facadeAlbedo * _FacadeColor.rgb, _FacadeColor.rgb * 0.34h, (half)smoothstep(0.25, 0.45, role));
                 half3 solidLit = stoneAlbedo * (skyHemi + directLit);
 
-                // Reflected sky + distorted glass-pane specular highlight
-                float fresnel = pow(1.0 - saturate(dot(N, V)), 3.0);
+                // Toksvig Specular AA clamps derivative variance so distant tower mullions & glass never sparkle in VR
+                float3 dndx = ddx(N);
+                float3 dndy = ddy(N);
+                float nVar = saturate((dot(dndx, dndx) + dot(dndy, dndy)) * 1.15);
+                float aaSmooth = smoothness * (1.0 - nVar * 0.90);
+                float fresnel = pow(1.0 - saturate(dot(N, V)), 3.0) * (1.0 - nVar * 0.55);
                 float3 R = reflect(-V, N);
                 half3 skyRefl = lerp(_EnvSkyHorizonColor.rgb, _EnvSkyZenithColor.rgb, (half)saturate(R.y * 0.85 + 0.12));
-                float sunSpec = pow(saturate(dot(N, H)), lerp(18.0, 92.0, smoothness)) * lerp(0.18, 0.88, smoothness);
+                float sunSpec = pow(saturate(dot(N, H)), lerp(18.0, 92.0, aaSmooth)) * lerp(0.16, 0.82, aaSmooth) * (1.0 - nVar * 0.72);
 
                 half3 glassLit = (facadeAlbedo * _GlassTint.rgb) * (skyHemi * 0.72h + directLit * 0.45h)
-                    + skyRefl * ((half)(0.26 + 0.74 * fresnel) * (half)_GlassReflect)
+                    + skyRefl * ((half)((0.26 + 0.74 * fresnel) * _GlassReflect * (1.0 - nVar * 0.45)))
                     + (half3)mainLight.color * (half)sunSpec;
 
                 half3 surfaceCol = lerp(solidLit, glassLit, (half)(glassMask * lerp(0.55, 1.0, windowCrisp)));
 
-                // Stochastic illuminated office/apartment rooms: dark obsidian glass towers + crisp warm amber & cyan pinpoints
+                // Stochastic illuminated office/apartment rooms: smooth window mask transition kills moire shimmer at distance
                 float2 cell = float2(floor(horizM / (max(2.0, _AtlasWidthMeters) * 0.25)), floor(vertM / (max(2.0, _AtlasHeightMeters) * 0.25)));
                 float rnd = CityHash21(cell + float2(bSeed, floor(cell.y * 0.5)));
                 float suite = CityHash21(float2(floor(cell.x * 0.4), cell.y) + bSeed * 0.31);
                 float floorBand = smoothstep(0.65, 0.92, CityHash21(float2(bSeed * 0.17, floor(cell.y * 0.5))));
                 float nightBoost = smoothstep(0.24, 0.86, _EnvNightFactor);
                 float onChance = lerp(0.03, saturate(_WindowFill * 0.58 + floorBand * 0.09), nightBoost);
-                float isLit = step(1.0 - onChance, rnd * 0.55 + suite * 0.28 + roomVar * 0.17) * glassMask;
+                float isLit = smoothstep(1.0 - onChance - 0.06, 1.0 - onChance + 0.06, rnd * 0.55 + suite * 0.28 + roomVar * 0.17) * glassMask;
 
                 half3 warmRich = lerp(_WarmWindowColor.rgb, half3(1.0, 0.62, 0.22), (half)(nightBoost * 0.65));
                 half3 coolRich = lerp(_CoolWindowColor.rgb, half3(0.32, 0.86, 1.0), (half)(nightBoost * 0.55));

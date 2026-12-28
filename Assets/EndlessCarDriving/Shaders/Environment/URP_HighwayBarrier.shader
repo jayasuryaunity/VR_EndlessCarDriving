@@ -70,7 +70,9 @@ Shader "EndlessCarDriving/URP_HighwayBarrier"
             float _EnvNightFactor;
             half4 _EnvSkyHorizonColor;
             half4 _EnvSkyZenithColor;
-            float4 _EnvTunnelBounds; // x = minZ, y = maxZ, z = fadeMeters, w = active(0/1)
+            float4 _EnvTunnelBounds;
+            float _VRRenderMipBoost;
+            float _VRIsMirrorPass; // x = minZ, y = maxZ, z = fadeMeters, w = active(0/1)
 
             Varyings vert(Attributes IN)
             {
@@ -106,10 +108,11 @@ Shader "EndlessCarDriving/URP_HighwayBarrier"
                 half kind = IN.color.r;
 
                 float2 wallUV = float2(z, pos.y + pos.x * 0.7) * 0.4;
-                half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, wallUV);
+                float mipSoft = saturate(camDist * 0.015) * 0.45 + _VRRenderMipBoost;
+                half4 tex = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, wallUV, mipSoft);
                 half grain = tex.a * 2.0h; // about 1
                 // Long thin rain marks, straight down
-                half rain = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, float2(z * 1.2, 0.37 + pos.y * 0.035)).a * 2.0h;
+                half rain = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, float2(z * 1.2, 0.37 + pos.y * 0.035), mipSoft + 0.15).a * 2.0h;
 
                 half3 albedo; half metal = 0.0h, gloss = 0.05h; half3 glow = 0.0h;
                 if (kind > 0.9h)
@@ -185,8 +188,9 @@ Shader "EndlessCarDriving/URP_HighwayBarrier"
                 float fresnel = pow(1.0 - saturate(dot(N, V)), 5.0);
                 col += env * (metal * 0.55h * _SteelColor.rgb * 1.2h * lerp(1.0h, rain, 0.5h) + (half)(fresnel * 0.10 * gloss)) * IN.color.g;
                 float3 H = normalize(L + V);
-                float curve = saturate(dot(fwidth(N), 1.0) * 1.5); // no sparkle where a bend is thinner than a pixel
-                col += sun * (half)(pow(saturate(dot(N, H)), lerp(10.0, 46.0, gloss * (1.0 - curve))) * gloss * (0.10 + 0.9 * metal) * (1.0 - 0.7 * curve) * ndotl);
+                float3 nDdx = ddx(N), nDdy = ddy(N);
+                float curve = saturate((dot(nDdx, nDdx) + dot(nDdy, nDdy)) * 1.4 + dot(fwidth(N), 1.0) * 1.2); // no sparkle where a bend is thinner than a pixel
+                col += sun * (half)(pow(saturate(dot(N, H)), lerp(10.0, 46.0, gloss * (1.0 - curve))) * gloss * (0.10 + 0.9 * metal) * (1.0 - 0.80 * curve) * ndotl);
                 // Street lamps at night: one every 40 m, 8.4 m up, reaching over the edge of the road
                 float night = smoothstep(0.35, 0.95, _EnvNightFactor);
                 if (night > 0.0)

@@ -161,8 +161,8 @@ Shader "EndlessCarDriving/URP_EnvFoliageRealistic"
                 {
                     float softAlpha = (float)centerTex.a;
 
-                    // Fast path: skip 4 neighbor taps for empty sky, fully opaque leaf interiors, or beyond 26m where mipBias already filters
-                    if (camDist < 26.0 && centerTex.a > 0.005h && centerTex.a < 0.985h)
+                    // Fast path: skip 4 neighbor taps for empty sky, fully opaque leaf interiors, or beyond 17m where mipBias already filters
+                    if (camDist < 17.0 && centerTex.a > 0.005h && centerTex.a < 0.985h)
                     {
                         float2 texelStep = max(_BaseMap_TexelSize.xy, float2(0.0005, 0.0005)) * lerp(0.85, 1.45, _EdgeSoftness);
                         half4 tapN = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, IN.uv + float2(0.0,  texelStep.y), mipBias + 0.15);

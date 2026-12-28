@@ -64,6 +64,33 @@ namespace EndlessCarDriving.EditorTools
             EditorApplication.update += Tick;
         }
 
+        [MenuItem("Tools/Endless Car Driving/Simplify Cockpit Shadow Only")]
+        public static void SimplifyExistingShadowMenu() => Debug.Log(SimplifyExistingShadow());
+
+        public static string SimplifyExistingShadow()
+        {
+            var car = Object.FindAnyObjectByType<VRCarController>(FindObjectsInactive.Include);
+            if (car == null) return "No VRCarController";
+            var set = car.GetComponent<CockpitVisibilitySet>();
+            if (set == null) return "No CockpitVisibilitySet";
+            var so = new SerializedObject(set);
+            Transform bakeRoot = so.FindProperty("bakeRoot")?.objectReferenceValue as Transform ?? car.transform;
+            var sp = so.FindProperty("shadowMesh");
+            Mesh src = sp != null ? sp.objectReferenceValue as Mesh : null;
+            if (src == null) return "No shadowMesh on CockpitVisibilitySet";
+            long before = Enumerable.Range(0, src.subMeshCount).Sum(s => (long)src.GetIndexCount(s) / 3);
+            float scale = Mathf.Max(0.001f, bakeRoot != null ? Mathf.Max(bakeRoot.lossyScale.x, Mathf.Max(bakeRoot.lossyScale.y, bakeRoot.lossyScale.z)) : 1f);
+            float localCell = 0.09f / scale;
+            Mesh decimated = DecimateShadowMesh(src, localCell);
+            decimated.name = src.name;
+            EditorUtility.CopySerialized(decimated, src);
+            Object.DestroyImmediate(decimated);
+            EditorUtility.SetDirty(src);
+            AssetDatabase.SaveAssets();
+            long after = Enumerable.Range(0, src.subMeshCount).Sum(s => (long)src.GetIndexCount(s) / 3);
+            return $"Cockpit_Shadow decimated (scale={scale:0.##}, cell={localCell:0.#####}): {before} -> {after} tris";
+        }
+
         /// <summary>"running", or the report of the last bake.</summary>
         public static string Status { get; private set; } = "idle";
 
@@ -138,13 +165,17 @@ namespace EndlessCarDriving.EditorTools
             }
 
             // One caster per cull mode replaces every static caster
+            float shadowScale = Mathf.Max(0.001f, bakeRoot != null ? Mathf.Max(bakeRoot.lossyScale.x, Mathf.Max(bakeRoot.lossyScale.y, bakeRoot.lossyScale.z)) : 1f);
+            float localShadowCell = 0.09f / shadowScale;
             var casters = new List<Mesh>();
             var casterMats = new List<Material>();
             foreach (bool twoSided in new[] { false, true })
             {
                 Mesh m = Combine(statics.Where(p => p.casts && p.doubleSided == twoSided).Select(p => (p, p.lit)), bakeRoot, false);
                 if (m == null) continue;
-                casters.Add(m);
+                Mesh light = DecimateShadowMesh(m, localShadowCell);
+                Object.DestroyImmediate(m);
+                casters.Add(light);
                 casterMats.Add(ShadowMaterial(twoSided));
             }
             Mesh shadow = null;
@@ -370,6 +401,46 @@ namespace EndlessCarDriving.EditorTools
             }
             m.triangles = index.ToArray();
             return m;
+        }
+
+        private static Mesh DecimateShadowMesh(Mesh src, float cellLocal)
+        {
+            Vector3[] v = src.vertices;
+            var map = new Dictionary<(int, int, int), int>(v.Length / 2 + 1);
+            var remap = new int[v.Length];
+            var keep = new List<Vector3>();
+            float inv = 1f / Mathf.Max(1e-5f, cellLocal);
+            for (int i = 0; i < v.Length; i++)
+            {
+                var key = (Mathf.RoundToInt(v[i].x * inv), Mathf.RoundToInt(v[i].y * inv), Mathf.RoundToInt(v[i].z * inv));
+                if (!map.TryGetValue(key, out int k))
+                {
+                    map[key] = k = keep.Count;
+                    keep.Add(v[i]);
+                }
+                remap[i] = k;
+            }
+
+            var outMesh = new Mesh { name = src.name, indexFormat = keep.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
+            outMesh.vertices = keep.ToArray();
+            outMesh.subMeshCount = src.subMeshCount;
+            for (int s = 0; s < src.subMeshCount; s++)
+            {
+                int[] tri = src.GetTriangles(s);
+                var outTri = new List<int>(tri.Length / 4 + 16);
+                var seen = new HashSet<(int, int, int)>();
+                for (int i = 0; i < tri.Length; i += 3)
+                {
+                    int a = remap[tri[i]], b = remap[tri[i + 1]], c = remap[tri[i + 2]];
+                    if (a == b || b == c || a == c) continue;
+                    while (a > b || a > c) { int t = a; a = b; b = c; c = t; }
+                    if (seen.Add((a, b, c))) { outTri.Add(a); outTri.Add(b); outTri.Add(c); }
+                }
+                outMesh.SetTriangles(outTri, s);
+            }
+            outMesh.RecalculateNormals();
+            outMesh.RecalculateBounds();
+            return outMesh;
         }
 
         private static Material ShadowMaterial(bool twoSided)

@@ -36,6 +36,7 @@ Shader "EndlessCarDriving/URP_EnvFoliageMountain"
             Cull [_CullMode]
             ZWrite On
             ZTest LEqual
+            AlphaToMask On
 
             HLSLPROGRAM
             #pragma vertex vert
@@ -142,7 +143,7 @@ Shader "EndlessCarDriving/URP_EnvFoliageMountain"
                 }
 
                 float3 geoN = normalize(IN.normalWS) * (facing >= 0.0 ? 1.0 : -1.0);
-                float3 tNorm = UnpackNormalScale(SAMPLE_TEXTURE2D(_BumpMap, sampler_BumpMap, sampleUV), _BumpScale * (_AlphaClip > 0.5 ? (1.0 - distT) : 1.0));
+                float3 tNorm = UnpackNormalScale(SAMPLE_TEXTURE2D_BIAS(_BumpMap, sampler_BumpMap, sampleUV, lerp(0.15, 0.75, distT)), _BumpScale * (_AlphaClip > 0.5 ? (1.0 - distT) : 1.0));
                 float3 upRef = abs(geoN.y) < 0.9 ? float3(0, 1, 0) : float3(0, 0, 1);
                 float3 T = normalize(cross(upRef, geoN));
                 float3 B = cross(geoN, T);
@@ -167,9 +168,9 @@ Shader "EndlessCarDriving/URP_EnvFoliageMountain"
 
                 float3 dndx = ddx(N);
                 float3 dndy = ddy(N);
-                float variance = saturate((dot(dndx, dndx) + dot(dndy, dndy)) * 0.65);
-                float effSmooth = _Smoothness * (1.0 - variance);
-                float spec = pow(saturate(dot(N, H)), lerp(10.0, 36.0, effSmooth)) * effSmooth * (_AlphaClip > 0.5 ? 0.08 : 0.35);
+                float variance = saturate((dot(dndx, dndx) + dot(dndy, dndy)) * 0.95);
+                float effSmooth = _Smoothness * (1.0 - variance * 0.90);
+                float spec = pow(saturate(dot(N, H)), lerp(10.0, 36.0, effSmooth)) * effSmooth * (_AlphaClip > 0.5 ? 0.06 : 0.28) * (1.0 - variance * 0.65);
                 lit += (half3)mainLight.color * (half)spec;
 
                 lit = lerp(lit, _EnvSkyHorizonColor.rgb, (half)_AtmosphereBlend);

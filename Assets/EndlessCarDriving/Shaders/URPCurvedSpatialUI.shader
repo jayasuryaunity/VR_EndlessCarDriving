@@ -80,7 +80,8 @@ Shader "EndlessCarDriving/URPCurvedSpatialUI"
             half4 frag(Varyings IN) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(IN);
-                half4 ui = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, IN.uv);
+                // Trilinear mipmaps + slight positive mip bias stop 1px curved UI typography & icons from shimmering in VR
+                half4 ui = SAMPLE_TEXTURE2D_BIAS(_MainTex, sampler_MainTex, IN.uv, 0.12);
 
                 // Pure transparent mode (e.g., CenterMode) renders ONLY the UI elements cleanly
                 if (_EdgeGlowColor.a < 0.01h && _GlassTint.a < 0.01h)
@@ -92,8 +93,9 @@ Shader "EndlessCarDriving/URPCurvedSpatialUI"
                 float2 centered = IN.uv - 0.5;
                 float sdf = roundedBoxSDF(centered, float2(0.478, 0.478), _CornerRadius);
 
-                // Smooth outer edge dissolve so edges never show hard box steps
-                half outerMask = 1.0h - smoothstep(-0.015h, 0.022h, sdf);
+                // Analytical screen-pixel AA prevents sub-pixel 1px border & rim shimmer in VR
+                half sdfPx = (half)max(fwidth(sdf), 0.0008);
+                half outerMask = 1.0h - smoothstep(-0.015h - sdfPx, 0.022h + sdfPx, sdf);
 
                 // True reference inner-side feather dissolve:
                 // Strong, crisp, luminous outer edge + top/bottom borders across outer ~58% of wing,
@@ -112,8 +114,8 @@ Shader "EndlessCarDriving/URPCurvedSpatialUI"
 
                 // Luminous electric ice-white-cyan rim matching reference LeftWing/RightWing border intensity
                 half innerMist    = smoothstep(-_FeatherSize, -0.002h, sdf) * outerMask * borderBalance;
-                half rimHairline  = (1.0h - smoothstep(0.0h, 0.0024h, abs(sdf))) * outerMask * borderBalance;
-                half rimHotCore   = (1.0h - smoothstep(0.0h, 0.0011h, abs(sdf))) * outerMask * borderBalance;
+                half rimHairline  = (1.0h - smoothstep(0.0h, max(0.0024h, sdfPx * 1.45h), abs(sdf))) * outerMask * borderBalance;
+                half rimHotCore   = (1.0h - smoothstep(0.0h, max(0.0014h, sdfPx * 0.95h), abs(sdf))) * outerMask * borderBalance;
                 half outerWhisper = (1.0h - smoothstep(0.0h, 0.015h, max(sdf, 0.0h))) * 0.30h * borderBalance;
 
                 // Cool frosted diagonal sheen across upper outer region

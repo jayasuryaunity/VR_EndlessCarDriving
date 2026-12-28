@@ -49,13 +49,22 @@ namespace EndlessCarDriving.UI
         public void RenderNow()
         {
             if (uiCamera == null || targetRT == null) return;
-            if (!targetRT.IsCreated()) targetRT.Create();
+            if (!targetRT.IsCreated())
+            {
+                targetRT.filterMode = FilterMode.Trilinear;
+                targetRT.anisoLevel = 4;
+                targetRT.Create();
+            }
+            else if (targetRT.anisoLevel < 4)
+            {
+                targetRT.anisoLevel = 4;
+            }
             uiCamera.allowHDR = false;
             uiCamera.allowMSAA = false;
             uiCamera.targetTexture = targetRT;
             uiCamera.Render();
             editRendered = true;
-            nextScheduledRenderTime = Time.unscaledTime + 0.25f;
+            nextScheduledRenderTime = Time.unscaledTime + 1.25f;
         }
 
         public void ProcessPointerEvent(PointerEvent evt)

@@ -884,14 +884,17 @@ namespace EndlessCarDriving.EditorTools
         private static RenderTexture EnsureRT(string path, int w, int h)
         {
             var rt = AssetDatabase.LoadAssetAtPath<RenderTexture>(path);
-            if (rt == null || rt.width != w || rt.height != h || rt.depth < 16)
+            if (rt == null || rt.width != w || rt.height != h || rt.depth < 16 || !rt.useMipMap || rt.filterMode != FilterMode.Trilinear || rt.anisoLevel < 4)
             {
                 if (rt != null) AssetDatabase.DeleteAsset(path);
                 rt = new RenderTexture(w, h, 16, RenderTextureFormat.ARGB32)
                 {
                     name = Path.GetFileNameWithoutExtension(path),
-                    filterMode = FilterMode.Bilinear,
-                    wrapMode = TextureWrapMode.Clamp
+                    filterMode = FilterMode.Trilinear,
+                    wrapMode = TextureWrapMode.Clamp,
+                    useMipMap = true,
+                    autoGenerateMips = true,
+                    anisoLevel = 4
                 };
                 rt.Create();
                 AssetDatabase.CreateAsset(rt, path);

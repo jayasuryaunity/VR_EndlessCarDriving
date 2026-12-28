@@ -100,8 +100,10 @@ namespace EndlessCarDriving.Core
 
         private void Awake()
         {
+            Time.timeScale = 1f;
             Application.runInBackground = true;
             PendingTransitionFade = false;
+            Debug.Log("[VRIntro] Awake: loading sequence initialized.");
             CreateAndBindRenderTexture();
 
             if (fadeSphereRenderer != null)
@@ -167,8 +169,11 @@ namespace EndlessCarDriving.Core
                 videoRt = new RenderTexture(1280, 720, 0, RenderTextureFormat.ARGB32)
                 {
                     name = "RT_VRIntroVideo",
-                    filterMode = FilterMode.Bilinear,
-                    wrapMode = TextureWrapMode.Clamp
+                    filterMode = FilterMode.Trilinear,
+                    wrapMode = TextureWrapMode.Clamp,
+                    useMipMap = true,
+                    autoGenerateMips = true,
+                    anisoLevel = 4
                 };
                 videoRt.Create();
             }
@@ -227,7 +232,8 @@ namespace EndlessCarDriving.Core
 
         private IEnumerator RunIntroSequence()
         {
-            Application.backgroundLoadingPriority = ThreadPriority.Low;
+            Application.backgroundLoadingPriority = ThreadPriority.BelowNormal;
+            Debug.Log("[VRIntro] SequenceStarted: beginning intro playback & async preload.");
 
             if (videoPlayer != null)
                 videoPlayer.Prepare();
@@ -247,7 +253,7 @@ namespace EndlessCarDriving.Core
             float t = 0f;
             while (t < fadeInDuration)
             {
-                t += Time.deltaTime;
+                t += Mathf.Min(Time.unscaledDeltaTime, 0.05f);
                 float u = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / fadeInDuration));
                 SetFadeAlpha(1.0f - u);
                 SetVideoStageAlpha(u);
@@ -272,7 +278,7 @@ namespace EndlessCarDriving.Core
             // Phase 1: Play full intro video cleanly with loading HUD hidden
             while (!introFinished)
             {
-                elapsedTime += Time.deltaTime;
+                elapsedTime += Mathf.Min(Time.unscaledDeltaTime, 0.05f);
                 UpdateVisuals();
 
                 bool videoNearEnd = videoEnded || (videoPlayer != null && videoPlayer.length > 1.0 && videoPlayer.time >= videoPlayer.length - 0.15);
@@ -289,7 +295,9 @@ namespace EndlessCarDriving.Core
             }
 
             // Phase 2: Reveal loading HUD AFTER intro finishes and animate 0% -> 100%
+            Application.backgroundLoadingPriority = ThreadPriority.High;
             hudRevealed = true;
+            Debug.Log($"[VRIntro] Phase2HudRevealed: preload progress={(preloadOp != null ? preloadOp.progress : 1f):F2}");
             hudRevealElapsed = 0f;
             smoothLoadProgress = 0f;
             if (hudCanvasGroup != null)
@@ -300,8 +308,9 @@ namespace EndlessCarDriving.Core
 
             while (!transitioningOut)
             {
-                elapsedTime += Time.deltaTime;
-                hudRevealElapsed += Time.deltaTime;
+                float dt = Mathf.Min(Time.unscaledDeltaTime, 0.05f);
+                elapsedTime += dt;
+                hudRevealElapsed += dt;
                 UpdateVisuals();
 
                 bool sceneReady = preloadOp == null || preloadOp.progress >= 0.895f;
@@ -323,7 +332,7 @@ namespace EndlessCarDriving.Core
             float ft = 0f;
             while (ft < fadeOutDuration)
             {
-                ft += Time.deltaTime;
+                ft += Mathf.Min(Time.unscaledDeltaTime, 0.05f);
                 float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(ft / fadeOutDuration));
                 SetFadeAlpha(k);
                 SetVideoStageAlpha(1.0f - k * 0.65f);
@@ -338,9 +347,11 @@ namespace EndlessCarDriving.Core
             if (preloadOp != null)
             {
                 Application.backgroundLoadingPriority = ThreadPriority.High;
+                Debug.Log($"[VRIntro] ActivatingScene: progress={preloadOp.progress:F2}");
                 preloadOp.allowSceneActivation = true;
                 while (!preloadOp.isDone)
                     yield return null;
+                Debug.Log("[VRIntro] SceneActivated: target scene finished loading.");
             }
             else if (!string.IsNullOrEmpty(targetSceneName) && Application.CanStreamedLevelBeLoaded(targetSceneName))
             {
@@ -368,7 +379,7 @@ namespace EndlessCarDriving.Core
             if (transitioningOut || (rawLoad >= 0.99f && hudRevealElapsed >= hudLoadFillDuration))
                 targetProgress = 1.0f;
 
-            smoothLoadProgress = Mathf.Lerp(smoothLoadProgress, targetProgress, Time.deltaTime * 4.2f);
+            smoothLoadProgress = Mathf.Lerp(smoothLoadProgress, targetProgress, Mathf.Min(Time.unscaledDeltaTime, 0.05f) * 4.2f);
 
             float p01 = Mathf.Clamp01(smoothLoadProgress);
             if (aeroBarMat != null)

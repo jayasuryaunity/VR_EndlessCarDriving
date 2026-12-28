@@ -835,7 +835,7 @@ namespace EndlessCarDriving.Environment
                     {
                         Matrix4x4 m = ps.tunnelFanMatrices[i];
                         if (!IsVisible(m, tunnelFanMesh, false)) continue;
-                        bool close = !mainView.active || m.m23 - mainView.origin.z < 90f;
+                        bool close = !mainView.active || m.m23 - mainView.origin.z < 55f;
                         (close ? batchBuffer : batchAheadBuffer).Add(m);
                     }
                 }
@@ -888,6 +888,9 @@ namespace EndlessCarDriving.Environment
         }
 #endif
 
+        private Camera stereoInitCamera;
+        private int stereoInitRenderedFrame = -1;
+
         private void RefreshCullViews()
         {
 #if UNITY_EDITOR
@@ -895,28 +898,36 @@ namespace EndlessCarDriving.Environment
 #endif
             if (mainCamera == null || !mainCamera.isActiveAndEnabled) mainCamera = Camera.main;
             if (mirrors == null) mirrors = FindAnyObjectByType<Vehicle.VehicleRearMirrorSystem>();
-            mainView = MakeView(mainCamera, HeadTurnMargin, 100000f);
+            if (mainCamera != stereoInitCamera)
+            {
+                stereoInitCamera = mainCamera;
+                stereoInitRenderedFrame = Time.renderedFrameCount;
+            }
+            bool allowStereo = mainCamera != null && Time.renderedFrameCount > stereoInitRenderedFrame;
+            mainView = MakeView(mainCamera, HeadTurnMargin, 100000f, allowStereo);
             anyMirror = false;
             for (int i = 0; i < mirrorViews.Length; i++)
             {
                 Camera c = mirrors == null ? null : i == 0 ? mirrors.CenterMirrorCamera : i == 1 ? mirrors.LeftMirrorCamera : mirrors.RightMirrorCamera;
-                mirrorViews[i] = c != null && c.enabled ? MakeView(c, 2f, c.farClipPlane) : default;
+                mirrorViews[i] = c != null && c.enabled ? MakeView(c, 2f, c.farClipPlane, false) : default;
                 anyMirror |= mirrorViews[i].active;
             }
         }
 
-        private static CullView MakeView(Camera c, float marginDegrees, float range)
+        private static CullView MakeView(Camera c, float marginDegrees, float range, bool allowStereo = true)
         {
             if (c == null) return default;
             Matrix4x4 p = c.projectionMatrix;
+            if (Mathf.Abs(p.m00) < 1e-5f || Mathf.Abs(p.m11) < 1e-5f) return default;
             float l = (p.m02 - 1f) / p.m00, r = (p.m02 + 1f) / p.m00, b = (p.m12 - 1f) / p.m11, t = (p.m12 + 1f) / p.m11;
-            if (c.stereoEnabled)
+            if (allowStereo && c.stereoEnabled && UnityEngine.XR.XRSettings.isDeviceActive)
             {
                 for (int e = 0; e < 2; e++)
                 {
-                    p = c.GetStereoProjectionMatrix((Camera.StereoscopicEye)e);
-                    l = Mathf.Min(l, (p.m02 - 1f) / p.m00); r = Mathf.Max(r, (p.m02 + 1f) / p.m00);
-                    b = Mathf.Min(b, (p.m12 - 1f) / p.m11); t = Mathf.Max(t, (p.m12 + 1f) / p.m11);
+                    Matrix4x4 ep = c.GetStereoProjectionMatrix((Camera.StereoscopicEye)e);
+                    if (Mathf.Abs(ep.m00) < 1e-5f || Mathf.Abs(ep.m11) < 1e-5f) continue;
+                    l = Mathf.Min(l, (ep.m02 - 1f) / ep.m00); r = Mathf.Max(r, (ep.m02 + 1f) / ep.m00);
+                    b = Mathf.Min(b, (ep.m12 - 1f) / ep.m11); t = Mathf.Max(t, (ep.m12 + 1f) / ep.m11);
                 }
             }
             float m = marginDegrees * Mathf.Deg2Rad;

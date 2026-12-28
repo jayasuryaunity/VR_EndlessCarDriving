@@ -14,11 +14,11 @@ RenderTexture:
   serializedVersion: 6
   m_Width: 1760
   m_Height: 1040
-  m_AntiAliasing: 4
+  m_AntiAliasing: 1
   m_MipCount: -1
   m_DepthStencilFormat: 92
   m_ColorFormat: 4
-  m_MipMap: 0
+  m_MipMap: 1
   m_GenerateMips: 1
   m_SRGB: 1
   m_UseDynamicScale: 0
@@ -29,7 +29,7 @@ RenderTexture:
   m_TextureSettings:
     serializedVersion: 2
     m_FilterMode: 2
-    m_Aniso: 0
+    m_Aniso: 4
     m_MipBias: 0
     m_WrapU: 1
     m_WrapV: 1

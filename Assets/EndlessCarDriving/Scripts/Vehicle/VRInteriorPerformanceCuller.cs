@@ -90,6 +90,15 @@ namespace EndlessCarDriving.Vehicle
 
             if (Application.isPlaying)
                 CombineStaticGroups(mergeGroups, rootTr);
+
+            // Disable shadow casting & unneeded probe lookups on skinned VR hands/gloves inside the roofed cabin.
+            foreach (var smr in GetComponentsInChildren<SkinnedMeshRenderer>(true))
+            {
+                if (smr == null) continue;
+                smr.shadowCastingMode = ShadowCastingMode.Off;
+                smr.receiveShadows = false;
+                smr.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            }
         }
 
         private void CombineStaticGroups(Dictionary<Material, List<MeshFilter>> groups, Transform rootTr)

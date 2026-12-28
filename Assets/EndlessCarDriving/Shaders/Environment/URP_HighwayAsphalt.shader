@@ -90,6 +90,8 @@ Shader "EndlessCarDriving/URP_HighwayAsphalt"
             float _EnvNightFactor;
             half4 _EnvSkyHorizonColor;
             float4 _EnvTunnelBounds; // x = minZ, y = maxZ, z = fadeMeters, w = active(0/1)
+            float _VRRenderMipBoost;
+            float _VRIsMirrorPass;
 
             Varyings vert(Attributes IN)
             {
@@ -157,8 +159,9 @@ Shader "EndlessCarDriving/URP_HighwayAsphalt"
                 // 24 m across, 40 m along. Alpha holds how polished the surface is: tyre tracks and tar seams
                 float2 wp = IN.positionWS.xz;
                 float camDist = distance(IN.positionWS, _WorldSpaceCameraPos);
-                float bump = _BumpScale * saturate(1.25 - camDist * 0.012);
-                float2 roadDx = ddx(wp), roadDy = ddy(wp);
+                float bump = _BumpScale * saturate(1.25 - camDist * 0.012) * (1.0 - _VRIsMirrorPass * 0.65);
+                float2 gradScale = lerp(1.0, 1.85, _VRIsMirrorPass);
+                float2 roadDx = ddx(wp) * gradScale, roadDy = ddy(wp) * gradScale;
                 float2 uvDx = roadDx * float2(1.0 / 24.0, 0.025), uvDy = roadDy * float2(1.0 / 24.0, 0.025);
 
                 float stretch = wp.y * (1.0 / 30.0) + 0.05 * sin(wp.x * 1.1) + 0.03 * sin(wp.x * 2.7 + 1.0);
@@ -187,7 +190,7 @@ Shader "EndlessCarDriving/URP_HighwayAsphalt"
 
                 // Real stones close to the eye. The sampling grid is turned off the driving direction; 11 m along the road is a
                 // whole number of tiles, which keeps the coordinates small after hours of driving.
-                float near = 1.0 - smoothstep(10.0, 34.0, camDist);
+                float near = (1.0 - smoothstep(10.0, 34.0, camDist)) * (1.0 - _VRIsMirrorPass);
                 half stoneTone = 1.0h;
                 if (near > 0.0)
                 {
@@ -236,10 +239,13 @@ Shader "EndlessCarDriving/URP_HighwayAsphalt"
                 ambient = lerp(ambient, dot(ambient, half3(0.35h, 0.45h, 0.20h)) * half3(1.04h, 1.0h, 0.95h), 0.75h);
                 half3 diffuse = albedo * (ambient + (half3)mainLight.color * (ndotl * 0.78h * mainLight.shadowAttenuation));
 
-                // Tracks and tar catch the light, bare stone stays dull
-                float smooth = saturate(_Smoothness * (0.35 + 1.5 * polish) + _WetNightSmoothness * _EnvNightFactor * (0.6 + polish));
+                // Tracks and tar catch the light, bare stone stays dull; clamp normal variance so aggregate never shimmers in VR
+                float3 dndx = ddx(N);
+                float3 dndy = ddy(N);
+                float nVar = saturate((dot(dndx, dndx) + dot(dndy, dndy)) * 0.75);
+                float smooth = saturate(_Smoothness * (0.35 + 1.5 * polish) + _WetNightSmoothness * _EnvNightFactor * (0.6 + polish)) * (1.0 - nVar * 0.85);
                 float specPow = lerp(28.0, 128.0, smooth);
-                float spec = pow(saturate(dot(N, H)), specPow) * (0.012 + 0.62 * smooth * smooth) * mainLight.shadowAttenuation;
+                float spec = pow(saturate(dot(N, H)), specPow) * (0.012 + 0.62 * smooth * smooth) * (1.0 - nVar * 0.5) * mainLight.shadowAttenuation;
 
                 float fresnel = pow(1.0 - saturate(dot(N, V)), 4.6);
                 half3 envReflectCol = lerp(_ReflectTint.rgb, _EnvSkyHorizonColor.rgb, 0.55h);
@@ -265,16 +271,20 @@ Shader "EndlessCarDriving/URP_HighwayAsphalt"
                     specCol = lerp(specCol, tSpecCol, (half)tunnelMask);
                 }
 
-                // Zero-cost cinematic night streetlight pools (alternating cool cyan-ice LED & warm amber sodium)
-                float lampPeriod = 30.0;
-                float lampSlot = floor(IN.positionWS.z / lampPeriod);
-                float lampZ = (frac(IN.positionWS.z / lampPeriod) - 0.5) * lampPeriod;
-                float sideMask = exp(-pow(abs(wx) - 8.5, 2.0) * 0.032) + exp(-wx * wx * 0.015) * 0.55;
-                float poolFalloff = exp(-(lampZ * lampZ) * 0.020) * saturate(sideMask);
-                float isAmberPool = step(0.55, frac(sin(lampSlot * 12.9898) * 43758.5453));
-                half3 poolTint = lerp(half3(0.14, 0.68, 0.94), half3(1.0, 0.62, 0.22), (half)isAmberPool);
-                float nightPoolMask = smoothstep(0.35, 0.95, _EnvNightFactor) * (1.0 - tunnelMask);
-                half3 streetPools = poolTint * (half)(poolFalloff * nightPoolMask * 0.42) * (albedo * 1.4h + (half3)fresnel * 0.55h);
+                // Zero-cost cinematic night streetlight pools (skipped during daytime or inside mirrors)
+                half3 streetPools = 0.0h;
+                float nightPoolMask = smoothstep(0.35, 0.95, _EnvNightFactor) * (1.0 - tunnelMask) * (1.0 - _VRIsMirrorPass);
+                if (nightPoolMask > 0.01)
+                {
+                    float lampPeriod = 30.0;
+                    float lampSlot = floor(IN.positionWS.z / lampPeriod);
+                    float lampZ = (frac(IN.positionWS.z / lampPeriod) - 0.5) * lampPeriod;
+                    float sideMask = exp(-pow(abs(wx) - 8.5, 2.0) * 0.032) + exp(-wx * wx * 0.015) * 0.55;
+                    float poolFalloff = exp(-(lampZ * lampZ) * 0.020) * saturate(sideMask);
+                    float isAmberPool = step(0.55, frac(sin(lampSlot * 12.9898) * 43758.5453));
+                    half3 poolTint = lerp(half3(0.14, 0.68, 0.94), half3(1.0, 0.62, 0.22), (half)isAmberPool);
+                    streetPools = poolTint * (half)(poolFalloff * nightPoolMask * 0.42) * (albedo * 1.4h + (half3)fresnel * 0.55h);
+                }
 
                 // World-locked reflective Cat's-Eye lane studs every 10m
                 float wzRepeat = frac(IN.positionWS.z * 0.1) * 10.0;

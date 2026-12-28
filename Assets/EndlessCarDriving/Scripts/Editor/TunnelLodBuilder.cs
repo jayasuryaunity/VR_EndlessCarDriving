@@ -24,8 +24,8 @@ namespace EndlessCarDriving.EditorTools
             var runtime = Object.FindAnyObjectByType<HorizonProceduralBiomeRuntime>(FindObjectsInactive.Include);
             if (runtime == null) return "No HorizonProceduralBiomeRuntime in the open scene";
             var so = new SerializedObject(runtime);
-            string a = Make(so, "tunnelSegmentMesh", "tunnelSegmentDistantMesh", "Mesh_Tunnel_SegmentDistant", 0.25f, 4f);
-            string b = Make(so, "tunnelFanMesh", "tunnelFanDistantMesh", "Mesh_Tunnel_FanDistant", 0.16f, 1f);
+            string a = Make(so, "tunnelSegmentMesh", "tunnelSegmentDistantMesh", "Mesh_Tunnel_SegmentDistant", 0.38f, 3f);
+            string b = Make(so, "tunnelFanMesh", "tunnelFanDistantMesh", "Mesh_Tunnel_FanDistant", 0.34f, 0f);
             so.ApplyModifiedPropertiesWithoutUndo();
             EditorSceneManager.MarkSceneDirty(runtime.gameObject.scene);
             AssetDatabase.SaveAssets();

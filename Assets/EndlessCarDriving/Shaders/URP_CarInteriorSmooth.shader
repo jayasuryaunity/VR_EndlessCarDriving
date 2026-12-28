@@ -46,7 +46,6 @@ Shader "EndlessCarDriving/URP_CarInteriorSmooth"
             #pragma fragment frag
             #pragma multi_compile_instancing
             #pragma multi_compile_fog
-            #pragma multi_compile _ _ADDITIONAL_LIGHTS
             #pragma shader_feature_local _ALPHATEST_ON
             #pragma shader_feature_local _NORMALMAP
 
@@ -198,8 +197,8 @@ Shader "EndlessCarDriving/URP_CarInteriorSmooth"
                 {
                     // Suppress micro-grain normal aliasing (perforated leather, speaker grilles, carbon weave)
                     float uvDeriv = length(fwidth(IN.uv));
-                    float normalAA = 1.0 - saturate(uvDeriv * 10.0);
-                    float3 tNorm = UnpackNormalScale(SAMPLE_TEXTURE2D_BIAS(_BumpMap, sampler_BumpMap, IN.uv, _MipBias + 0.2), _BumpScale * normalAA);
+                    float normalAA = 1.0 - saturate(uvDeriv * 14.0);
+                    float3 tNorm = UnpackNormalScale(SAMPLE_TEXTURE2D_BIAS(_BumpMap, sampler_BumpMap, IN.uv, _MipBias + 0.35), _BumpScale * normalAA);
                     float3 T = normalize(IN.tangentWS);
                     float3 B = normalize(IN.bitanWS);
                     N = normalize(T * tNorm.x + B * tNorm.y + N * tNorm.z);
@@ -208,11 +207,11 @@ Shader "EndlessCarDriving/URP_CarInteriorSmooth"
 
                 float3 V = normalize(GetWorldSpaceViewDir(IN.positionWS));
 
-                // Screen-space derivative Specular Anti-Aliasing (Toksvig-style variance clamp) eliminates interior shimmer
+                // Screen-space derivative Specular Anti-Aliasing (Toksvig-style variance clamp) eliminates interior & bezel shimmer
                 float3 dndx = ddx(N);
                 float3 dndy = ddy(N);
-                float variance = saturate((dot(dndx, dndx) + dot(dndy, dndy)) * 0.85 * _SpecularAA);
-                float effectiveSmooth = min(surfSmoothness, 0.86) * (1.0 - variance);
+                float variance = saturate((dot(dndx, dndx) + dot(dndy, dndy)) * 1.15 * _SpecularAA);
+                float effectiveSmooth = min(surfSmoothness, 0.86) * (1.0 - variance * 0.90);
 
                 Light mainLight = GetMainLight();
                 float3 L = normalize(mainLight.direction);
@@ -228,36 +227,42 @@ Shader "EndlessCarDriving/URP_CarInteriorSmooth"
                 half3 diffColor = albedo * (1.0h - metallic) * lerp(1.0h, 0.35h, uiGlowAmt);
                 half3 F0 = lerp(half3(0.04h, 0.04h, 0.04h), albedo, metallic);
                 half NdotV = saturate((half)dot(N, V));
-                half fresnel = pow(1.0h - NdotV, 4.0h);
+                half fresnel = pow(1.0h - NdotV, 4.0h) * (1.0h - (half)variance * 0.78h);
                 half3 F = F0 + (1.0h - F0) * fresnel;
 
                 float3 R = reflect(-V, N);
                 half perceptualRoughness = saturate(1.0h - (half)effectiveSmooth);
-                half3 probeEnv = GlossyEnvironmentReflection(R, IN.positionWS, perceptualRoughness, 1.0h);
+                half dielecEnv = lerp(0.02h, 0.45h, (half)effectiveSmooth);
+                half metalEnv  = lerp(0.45h, 1.28h, (half)effectiveSmooth);
+                half envWeight = lerp(dielecEnv, metalEnv, metallic) * (half)(1.0 - variance * 0.80);
 
-                // High-contrast automotive cabin HDRI reflection (deep charcoal interior, crisp windshield specular horizon & overhead skylight band)
+                // High-contrast automotive cabin HDRI reflection without transcendental exp/sin on matte dielectric surfaces
                 float upR = R.y;
                 float horizBand = smoothstep(-0.04, 0.08, upR) * (1.0 - smoothstep(0.16, 0.36, upR));
-                float skyBand   = exp(-pow((upR - 0.52) * 4.5, 2.0));
-                float overhead  = smoothstep(0.22, 0.85, upR);
+                half skyT = saturate(1.0h - abs((half)upR - 0.52h) * 3.2h);
+                half skyBand = skyT * skyT;
+                float overhead = smoothstep(0.22, 0.85, upR);
                 half3 darkCabinBounce = half3(0.022h, 0.025h, 0.034h);
                 half3 studioHorizon = lerp(half3(0.62h, 0.67h, 0.76h), _EnvSkyHorizonColor.rgb * 1.30h + half3(0.22h, 0.25h, 0.30h), 0.50h);
                 half3 studioZenith  = lerp(half3(0.08h, 0.11h, 0.17h), _EnvSkyZenithColor.rgb * 0.70h, 0.55h);
                 half3 studioEnv = darkCabinBounce
                                 + studioHorizon * (half)(horizBand * 1.15)
-                                + studioHorizon * (half)(skyBand * 0.42)
+                                + studioHorizon * (skyBand * 0.42h)
                                 + studioZenith  * (half)(overhead * 0.65);
 
-                // View-angle brushed metal specular sweep across beveled/curved automotive trim
-                float sweepAngle = sin(R.x * 3.8 + R.z * 2.4) * 0.5 + 0.5;
-                float glint = pow(saturate(dot(normalize(float3(R.x * 0.55, max(0.04, R.y + 0.32), R.z * 0.55)), normalize(float3(0.35, 0.78, 0.52)))), lerp(5.0, 34.0, effectiveSmooth));
-                studioEnv += (half3)mainLight.color * (half)(glint * lerp(0.18, 1.10, effectiveSmooth));
-                studioEnv *= (half)lerp(1.0, lerp(0.76, 1.18, sweepAngle), metallic);
-
-                half3 envReflect = lerp(probeEnv, studioEnv, lerp(0.15h, 0.68h, metallic));
-                half dielecEnv = lerp(0.02h, 0.45h, (half)effectiveSmooth);
-                half metalEnv  = lerp(0.45h, 1.28h, (half)effectiveSmooth);
-                half envWeight = lerp(dielecEnv, metalEnv, metallic) * (half)(1.0 - variance * 0.42);
+                half3 envReflect = studioEnv;
+                if (metallic > 0.02h || effectiveSmooth > 0.38)
+                {
+                    half3 probeEnv = GlossyEnvironmentReflection(R, IN.positionWS, perceptualRoughness, 1.0h);
+                    float glint = pow(saturate(dot(normalize(float3(R.x * 0.55, max(0.04, R.y + 0.32), R.z * 0.55)), normalize(float3(0.35, 0.78, 0.52)))), lerp(5.0, 34.0, effectiveSmooth));
+                    studioEnv += (half3)mainLight.color * (half)(glint * lerp(0.18, 1.10, effectiveSmooth));
+                    if (metallic > 0.02h)
+                    {
+                        float sweepAngle = sin(R.x * 3.8 + R.z * 2.4) * 0.5 + 0.5;
+                        studioEnv *= (half)lerp(1.0, lerp(0.76, 1.18, sweepAngle), metallic);
+                    }
+                    envReflect = lerp(probeEnv, studioEnv, lerp(0.15h, 0.68h, metallic));
+                }
 
                 float specPow = lerp(16.0, 160.0, effectiveSmooth * effectiveSmooth);
                 float specAmt = pow(saturate(dot(N, H)), specPow) * lerp(0.08, 1.15, effectiveSmooth) * (1.0 - variance * 0.65);
@@ -265,18 +270,16 @@ Shader "EndlessCarDriving/URP_CarInteriorSmooth"
                 half3 color = diffColor * (shFill + directFill)
                             + F * ((half3)mainLight.color * (half)specAmt + envReflect * envWeight);
 
-                // Support NightCabinDomeLight & additional cabin lights cleanly
-                #ifdef _ADDITIONAL_LIGHTS
-                uint lightCount = GetAdditionalLightsCount();
-                for (uint li = 0u; li < lightCount; ++li)
+                // Analytical overhead dome fill replaces runtime NightCabinDomeLight so cockpit stays well-lit at zero point-light cost.
+                half nightDomeMask = (half)smoothstep(0.25, 0.90, _EnvNightFactor);
+                if (nightDomeMask > 0.001h)
                 {
-                    Light addL = GetAdditionalLight(li, IN.positionWS);
-                    float aWrap = saturate(dot(N, addL.direction) * 0.6 + 0.4);
-                    float3 aH = normalize(addL.direction + V);
-                    float aSpec = pow(saturate(dot(N, aH)), specPow * 0.55) * lerp(0.15, 0.85, effectiveSmooth);
-                    color += (diffColor * (half)aWrap + F * (half)aSpec) * (half3)(addL.color * addL.distanceAttenuation);
+                    half3 domeCol = half3(0.92h, 0.94h, 1.00h);
+                    float3 domeDir = normalize(float3(-0.18, 0.92, 0.35));
+                    half dWrap = saturate((half)(dot(N, domeDir) * 0.55 + 0.45));
+                    half dSpec = (half)pow(saturate(dot(N, normalize(domeDir + V))), max(8.0, specPow * 0.45)) * lerp(0.08h, 0.45h, (half)effectiveSmooth);
+                    color += (diffColor * dWrap * 0.24h + F * (dSpec * 0.20h)) * domeCol * nightDomeMask;
                 }
-                #endif
 
                 if (_CabinAmbientColor.a > 0.001h)
                 {

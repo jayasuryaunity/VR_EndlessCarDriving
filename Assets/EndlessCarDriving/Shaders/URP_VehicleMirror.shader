@@ -119,13 +119,23 @@ Shader "EndlessCarDriving/URP_VehicleMirror"
                     sampleUV = saturate(input.mirrorUV + tNorm.xy * (0.030 * prog));
                 }
 
-                half3 texCol = SAMPLE_TEXTURE2D(_MirrorTex, sampler_MirrorTex, sampleUV).rgb;
-                half3 litMirror = texCol * _MirrorTint.rgb * _Brightness;
+                // 4-tap rotated-grid subpixel filter stops distant road dashes & guardrails from shimmering across stereo head motion
+                float2 uvDx = ddx(sampleUV) * 0.45;
+                float2 uvDy = ddy(sampleUV) * 0.45;
+                half3 c0 = SAMPLE_TEXTURE2D(_MirrorTex, sampler_MirrorTex, sampleUV + uvDx * 0.75 + uvDy * 0.25).rgb;
+                half3 c1 = SAMPLE_TEXTURE2D(_MirrorTex, sampler_MirrorTex, sampleUV - uvDx * 0.75 - uvDy * 0.25).rgb;
+                half3 c2 = SAMPLE_TEXTURE2D(_MirrorTex, sampler_MirrorTex, sampleUV - uvDx * 0.25 + uvDy * 0.75).rgb;
+                half3 c3 = SAMPLE_TEXTURE2D(_MirrorTex, sampler_MirrorTex, sampleUV + uvDx * 0.25 - uvDy * 0.75).rgb;
+                half3 texCol = (c0 + c1 + c2 + c3) * 0.25h;
+                half3 litMirror = min(texCol * _MirrorTint.rgb * _Brightness, 2.4h);
 
                 float3 n = normalize(input.normalWS);
                 float3 v = normalize(input.viewDirWS);
+                float3 dndx = ddx(n);
+                float3 dndy = ddy(n);
+                float nVar = saturate((dot(dndx, dndx) + dot(dndy, dndy)) * 1.15);
                 float ndotv = saturate(dot(n, v));
-                half fresnel = pow(1.0h - (half)ndotv, 3.2h) * _FresnelStrength;
+                half fresnel = pow(1.0h - (half)ndotv, 3.2h) * _FresnelStrength * (half)(1.0 - nVar * 0.75);
                 litMirror += half3(0.45h, 0.58h, 0.72h) * fresnel;
 
                 float2 edgeDist = min(input.mirrorUV, 1.0 - input.mirrorUV);

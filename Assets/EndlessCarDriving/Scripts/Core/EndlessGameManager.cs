@@ -546,31 +546,33 @@ namespace EndlessCarDriving.Core
             }
         }
 
-        private const float VrRenderScale = 1.1f;
+        private const float QuestTargetHz = 72f;
 
         private static void ConfigureQuestPerformance()
         {
-            // 8x MSAA is only for PC (Link); 4x is the practical ceiling on the Quest GPU.
             bool standaloneQuest = Application.platform == RuntimePlatform.Android;
-            int msaa = standaloneQuest ? 4 : 8;
-            // 72 Hz leaves 13.9 ms per frame against 11.1 ms at 90 Hz, which pays for the higher render scale.
-            float maxRefresh = standaloneQuest ? 72f : 90f;
+            // Center supersampling (1.14x) + 4x MSAA paired with Quest SubsampledLayout foveation clears building/mirror flicker without 72 FPS drop.
+            int msaa = 4;
+            float maxRefresh = standaloneQuest ? QuestTargetHz : 90f;
+            float renderScale = standaloneQuest ? 1.14f : 1.05f;
 
             QualitySettings.vSyncCount = 0;
             QualitySettings.antiAliasing = msaa;
-            // Road, ground and facade textures ask for anisotropy themselves; forcing it on everything is only for PC GPUs
-            QualitySettings.anisotropicFiltering = standaloneQuest ? AnisotropicFiltering.Enable : AnisotropicFiltering.ForceEnable;
+            QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;
+            Texture.SetGlobalAnisotropicFilteringLimits(4, 8);
             Application.targetFrameRate = (int)maxRefresh;
-            Time.fixedDeltaTime = 1f / 72f;
-            Time.maximumDeltaTime = 0.1f;
+            Time.fixedDeltaTime = 1f / maxRefresh;
+            Time.maximumDeltaTime = 0.05f;
 
             if (UnityEngine.Rendering.GraphicsSettings.currentRenderPipeline is UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset urpAsset)
             {
-                urpAsset.renderScale = VrRenderScale;
+                urpAsset.renderScale = renderScale;
                 urpAsset.msaaSampleCount = msaa;
                 urpAsset.supportsHDR = false;
-                urpAsset.shadowCascadeCount = 1; // Single cascade within 24m halves shadow-pass cost cleanly
-                urpAsset.shadowDistance = 24f;
+                urpAsset.shadowCascadeCount = 1; // Single cascade halves shadow-pass cost cleanly
+                urpAsset.shadowDistance = standaloneQuest ? 16f : 22f;
+                urpAsset.mainLightShadowmapResolution = standaloneQuest ? 512 : 1024;
+                urpAsset.shadowNormalBias = standaloneQuest ? 1.35f : 1.0f;
             }
 
             foreach (var cam in Camera.allCameras)
@@ -584,9 +586,8 @@ namespace EndlessCarDriving.Core
                     var uac = cam.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
                     if (uac != null)
                     {
-                        // MSAA only: SMAA on top measured slightly more edge flicker under head motion and adds
-                        // full-screen passes per eye. Post-processing stays on for tonemapping and nitro effects.
-                        uac.renderPostProcessing = true;
+                        // 4x MSAA only on Quest: skip UberPost full-screen DRAM copy pass (Bloom is off) so 4x MSAA resolves in GMEM tile memory.
+                        uac.renderPostProcessing = !standaloneQuest;
                         uac.antialiasing = UnityEngine.Rendering.Universal.AntialiasingMode.None;
                     }
                     if (camName == "CenterEyeAnchor") VRPerformanceGovernor.Attach(cam);
@@ -595,8 +596,6 @@ namespace EndlessCarDriving.Core
 
             try
             {
-                // The Meta foveation call has no effect while URP draws to an intermediate texture, so on the headset
-                // VRPerformanceGovernor drives foveation through the XR display instead.
                 if (!standaloneQuest)
                 {
                     OVRManager.foveatedRenderingLevel = OVRManager.FoveatedRenderingLevel.Low;
@@ -607,7 +606,7 @@ namespace EndlessCarDriving.Core
                     OVRManager.suggestedCpuPerfLevel = OVRManager.ProcessorPerformanceLevel.SustainedHigh;
                     OVRManager.suggestedGpuPerfLevel = OVRManager.ProcessorPerformanceLevel.SustainedHigh;
 
-                    UnityEngine.XR.XRSettings.eyeTextureResolutionScale = VrRenderScale;
+                    UnityEngine.XR.XRSettings.eyeTextureResolutionScale = renderScale;
 
                     var disp = OVRManager.display;
                     if (disp != null)
@@ -615,14 +614,34 @@ namespace EndlessCarDriving.Core
                         float[] freqs = disp.displayFrequenciesAvailable;
                         if (freqs != null && freqs.Length > 0)
                         {
-                            float best = 72f;
-                            for (int i = 0; i < freqs.Length; i++)
+                            float chosen = maxRefresh;
+                            if (standaloneQuest)
                             {
-                                if (freqs[i] >= 72f && freqs[i] <= maxRefresh + 0.5f && freqs[i] > best)
-                                    best = freqs[i];
+                                // Lock Quest standalone strictly at 72 Hz when supported so frame budget stays 13.89 ms
+                                float bestDiff = float.MaxValue;
+                                for (int i = 0; i < freqs.Length; i++)
+                                {
+                                    float diff = Mathf.Abs(freqs[i] - QuestTargetHz);
+                                    if (freqs[i] >= 71.5f && diff < bestDiff)
+                                    {
+                                        bestDiff = diff;
+                                        chosen = freqs[i];
+                                    }
+                                }
                             }
-                            disp.displayFrequency = best;
-                            Time.fixedDeltaTime = 1f / Mathf.Clamp(best, 72f, 90f);
+                            else
+                            {
+                                float best = 72f;
+                                for (int i = 0; i < freqs.Length; i++)
+                                {
+                                    if (freqs[i] >= 72f && freqs[i] <= maxRefresh + 0.5f && freqs[i] > best)
+                                        best = freqs[i];
+                                }
+                                chosen = best;
+                            }
+                            disp.displayFrequency = chosen;
+                            Application.targetFrameRate = Mathf.RoundToInt(chosen);
+                            Time.fixedDeltaTime = 1f / Mathf.Clamp(chosen, 72f, 90f);
                         }
                     }
                 }

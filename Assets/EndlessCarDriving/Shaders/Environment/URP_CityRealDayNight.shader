@@ -98,6 +98,8 @@ Shader "EndlessCarDriving/URP_CityRealDayNight"
             float _EnvNightFactor;
             half4 _EnvSkyHorizonColor;
             half4 _EnvSkyZenithColor;
+            float _VRRenderMipBoost;
+            float _VRIsMirrorPass;
 
             float RealCityHash21(float2 p)
             {
@@ -131,19 +133,22 @@ Shader "EndlessCarDriving/URP_CityRealDayNight"
             float RoomLod(float2 roomCoord)
             {
                 float2 dx = ddx(roomCoord), dy = ddy(roomCoord);
-                return max(0.0, 0.5 * log2(max(1e-8, max(dot(dx, dx), dot(dy, dy)))) + 7.4);
+                return max(0.0, 0.5 * log2(max(1e-8, max(dot(dx, dx), dot(dy, dy)))) + 7.9);
             }
 
-            // What the glass mirrors: sky above, a skyline of the buildings opposite below
+            // What the glass mirrors: smooth horizon skyline ribbon without step jumps so glass never blinks in VR
             half3 GlassReflection(float3 R)
             {
                 half3 sky = lerp(_EnvSkyHorizonColor.rgb, _EnvSkyZenithColor.rgb, (half)saturate(R.y * 0.85 + 0.12));
-                float az = atan2(R.x, R.z) * 7.0;
-                float block = RealCityHash21(float2(floor(az), 3.7));
-                float roof = 0.05 + 0.30 * block;
-                float inBuilding = 1.0 - smoothstep(roof - 0.012, roof + 0.012, R.y);
-                half3 opposite = _EnvSkyHorizonColor.rgb * (half)(0.30 + 0.18 * frac(block * 7.3));
-                return lerp(sky, opposite, (half)(inBuilding * 0.85));
+                float az = atan2(R.x, R.z) * 5.0;
+                float azCell = floor(az);
+                float h0 = RealCityHash21(float2(azCell, 3.7));
+                float h1 = RealCityHash21(float2(azCell + 1.0, 3.7));
+                float block = lerp(h0, h1, smoothstep(0.15, 0.85, frac(az)));
+                float roof = 0.05 + 0.28 * block;
+                float inBuilding = 1.0 - smoothstep(roof - 0.06, roof + 0.06, R.y);
+                half3 opposite = _EnvSkyHorizonColor.rgb * (half)(0.30 + 0.14 * block);
+                return lerp(sky, opposite, (half)(inBuilding * 0.82));
             }
 
             Varyings vert(Attributes IN)
@@ -201,16 +206,16 @@ Shader "EndlessCarDriving/URP_CityRealDayNight"
                     float2 id = floor(slab), f = frac(slab);
                     float2 fw = max(fwidth(IN.uv0 / float2(1.30, 0.65)), 1e-4);
                     float2 joint = smoothstep(0.0, 1.0, min(f, 1.0 - f) / (float2(0.008, 0.016) + fw));
-                    float fade = saturate(1.5 - 3.0 * max(fw.x, fw.y));
-                    float grain = RealCityHash21(floor(IN.uv0 * 38.0));
-                    float tone = 0.90 + 0.16 * RealCityHash21(id + 0.37) + 0.05 * (grain - 0.5) * saturate(1.0 - camDist / 30.0);
+                    float fade = saturate(1.5 - 3.0 * max(fw.x, fw.y)) * (1.0 - _VRIsMirrorPass);
+                    float nearToneFade = saturate(1.0 - camDist / 22.0) * (1.0 - _VRIsMirrorPass);
+                    float grain = RealCityHash21(floor(IN.uv0 * 24.0));
+                    float tone = 0.90 + 0.16 * RealCityHash21(id + 0.37) + 0.04 * (grain - 0.5) * nearToneFade;
                     albedo *= (half)(tone * lerp(1.0, lerp(0.58, 1.0, joint.x * joint.y), fade));
                     smoothness = 0.30;
                 }
                 else if (kind == 12)
                 {
-                    float2 g = floor(IN.positionWS.xz * 3.0);
-                    albedo *= (half)(0.86 + 0.22 * RealCityHash21(fmod(abs(g), 311.0) + 0.21));
+                    albedo *= (half)lerp(0.95, 0.86 + 0.22 * RealCityHash21(fmod(abs(floor(IN.positionWS.xz * 2.0)), 311.0) + 0.21), saturate(1.0 - camDist / 45.0) * (1.0 - _VRIsMirrorPass));
                     smoothness = 0.05;
                 }
 
@@ -241,9 +246,12 @@ Shader "EndlessCarDriving/URP_CityRealDayNight"
                 half3 sky = lerp(half3(0.22, 0.25, 0.30), _EnvSkyHorizonColor.rgb * 0.42h + SampleSH(N) * 0.68h, 0.74h);
                 sky = lerp(sky, dot(sky, half3(0.3, 0.5, 0.2)), 0.35h); // light bounced off pale pavements
                 half3 lit = albedo * (sky + (half3)sun.color * (half)(ndotl * 0.96)) * IN.color.a;
+                float3 dNdx = ddx(N), dNdy = ddy(N);
+                float dVar = saturate((dot(dNdx, dNdx) + dot(dNdy, dNdy)) * 1.15);
+                float dSmooth = smoothness * (1.0 - dVar * 0.85);
                 float3 H = normalize(L + V);
-                lit += (half3)sun.color * (half)(pow(max(1e-4, saturate(dot(N, H))), lerp(10.0, 70.0, smoothness)) * smoothness * smoothness * 0.7);
-                float fres = pow(max(1e-4, 1.0 - saturate(dot(N, V))), 4.0) * smoothness;
+                lit += (half3)sun.color * (half)(pow(max(1e-4, saturate(dot(N, H))), lerp(10.0, 70.0, dSmooth)) * dSmooth * dSmooth * 0.7 * (1.0 - dVar * 0.65));
+                float fres = pow(max(1e-4, 1.0 - saturate(dot(N, V))), 4.0) * dSmooth;
                 lit += _EnvSkyHorizonColor.rgb * (half)(fres * 0.35);
                 lit *= (half)lerp(1.0, 0.42, night);
 
@@ -262,10 +270,14 @@ Shader "EndlessCarDriving/URP_CityRealDayNight"
                 float hNorm     = saturate(IN.uv2.x);
                 float tierFlag  = IN.uv2.y;
 
+                float camDist     = length(IN.positionWS - _WorldSpaceCameraPos);
+                float nightGlowEnv = smoothstep(0.36, 0.92, _EnvNightFactor);
+                float mipBias = lerp(0.28, 0.85, saturate(camDist / 160.0)) + _VRRenderMipBoost;
+
                 int texSlice = min(sliceIdx, 7);
-                half3 albedo = SAMPLE_TEXTURE2D_ARRAY(_CityTexArray, sampler_CityTexArray, IN.uv0, texSlice).rgb * IN.color.rgb;
-                half4 nSample = SAMPLE_TEXTURE2D_ARRAY(_CityNormArray, sampler_CityNormArray, IN.uv0, texSlice);
-                half4 mask   = SAMPLE_TEXTURE2D_ARRAY(_CityMaskArray, sampler_CityMaskArray, IN.uv0, texSlice);
+                half3 albedo = SAMPLE_TEXTURE2D_ARRAY_BIAS(_CityTexArray, sampler_CityTexArray, IN.uv0, texSlice, mipBias).rgb * IN.color.rgb;
+                half4 nSample = SAMPLE_TEXTURE2D_ARRAY_BIAS(_CityNormArray, sampler_CityNormArray, IN.uv0, texSlice, mipBias + 0.15);
+                half4 mask   = SAMPLE_TEXTURE2D_ARRAY_BIAS(_CityMaskArray, sampler_CityMaskArray, IN.uv0, texSlice, mipBias);
 
                 float3 tLen2 = float3(dot(IN.tangentWS, IN.tangentWS), dot(IN.bitangentWS, IN.bitangentWS), dot(IN.normalWS, IN.normalWS));
                 float3 geomN = tLen2.z > 1e-6 ? IN.normalWS * rsqrt(tLen2.z) : float3(0.0, 1.0, 0.0);
@@ -275,8 +287,6 @@ Shader "EndlessCarDriving/URP_CityRealDayNight"
                 float3 V = normalize(GetWorldSpaceViewDir(IN.positionWS));
                 Light mainLight = GetMainLight();
                 float3 L = normalize(mainLight.direction);
-                float camDist     = length(IN.positionWS - _WorldSpaceCameraPos);
-                float nightGlowEnv = smoothstep(0.36, 0.92, _EnvNightFactor);
 
                 if (sliceIdx >= 8)
                 {
@@ -288,9 +298,11 @@ Shader "EndlessCarDriving/URP_CityRealDayNight"
                 float smoothness = mask.g;
                 float signGlow   = mask.a;
 
-                // Unpack uncompressed RGBA32 RGB tangent-space normal map directly (not DXT5nm packed!)
+                // Fade building normal-map bump cleanly with pixel footprint & distance so bricks/mullions never sparkle
+                float2 uvFoot = max(fwidth(IN.uv0), 1e-4);
+                float bumpFade = saturate(1.15 - max(uvFoot.x, uvFoot.y) * 28.0) * (1.0 - smoothstep(25.0, 95.0, camDist)) * (1.0 - _VRIsMirrorPass);
                 float3 tN = nSample.xyz * 2.0 - 1.0;
-                tN.xy *= _BumpScale;
+                tN.xy *= (_BumpScale * bumpFade);
                 tN = normalize(float3(tN.xy, max(0.05, tN.z)));
                 float3 N = normalize(tN.x * tW + tN.y * bW + tN.z * geomN);
                 float3 H = normalize(L + V);
@@ -324,13 +336,17 @@ Shader "EndlessCarDriving/URP_CityRealDayNight"
                 half3 directLit = (half3)mainLight.color * (ndotl * 0.96h);
                 half3 litBase   = albedo * (skyHemi + directLit) * IN.color.a;
 
-                // No two panes hang perfectly flat, so each one mirrors a slightly different piece of sky
+                // Distance-faded pane wobble & strong derivative variance clamp prevents distant window sparkle in VR
                 float2 paneRnd = float2(RealCityHash21(fmod(abs(floor(bayCoord)), 127.0) + 0.17), RealCityHash21(fmod(abs(floor(bayCoord)), 127.0) + 7.31)) - 0.5;
-                float3 glassN = normalize(geomN + (tW * paneRnd.x + bW * paneRnd.y) * 0.045 * glassPaneMask + (N - geomN) * (1.0 - glassPaneMask));
-                float fresnel = pow(max(1e-4, 1.0 - saturate(dot(glassN, V))), 4.0);
+                float paneWobbleFade = 1.0 - smoothstep(35.0, 110.0, camDist);
+                float3 glassN = normalize(geomN + (tW * paneRnd.x + bW * paneRnd.y) * (0.045 * glassPaneMask * paneWobbleFade) + (N - geomN) * (1.0 - glassPaneMask));
+                float3 gDdx = ddx(glassN), gDdy = ddy(glassN);
+                float glassVar = saturate((dot(gDdx, gDdx) + dot(gDdy, gDdy)) * 1.35);
+                float fresnel = pow(max(1e-4, 1.0 - saturate(dot(glassN, V))), 4.0) * (1.0 - glassVar * 0.65);
                 half3 skyRefl = GlassReflection(reflect(-V, glassN));
-                float specPow = lerp(14.0, 96.0, smoothness);
-                float sunSpec = pow(max(1e-4, saturate(dot(N, H))), specPow) * lerp(0.04, 0.78, smoothness * smoothness);
+                float aaSmooth = smoothness * (1.0 - glassVar * 0.90);
+                float specPow = lerp(14.0, 96.0, aaSmooth);
+                float sunSpec = pow(max(1e-4, saturate(dot(N, H))), specPow) * lerp(0.04, 0.78, aaSmooth * aaSmooth) * (1.0 - glassVar * 0.72);
                 float glassWeight = saturate((smoothness - 0.35) * 1.55) * isSideWall;
 
                 half3 surfaceCol = litBase
@@ -341,32 +357,34 @@ Shader "EndlessCarDriving/URP_CityRealDayNight"
                 float silhouetteScale = lerp(1.0, lerp(0.14, 0.08, step(0.85, tierFlag)), nightBoost);
                 surfaceCol *= (half)silhouetteScale;
 
-                // Smooth analytical slot + low-threshold mask so distant/grazing mipmaps NEVER speckle into moire!
-                float slotMaskX = smoothstep(0.08, 0.15, bayFrac.x) * (1.0 - smoothstep(0.85, 0.92, bayFrac.x));
-                float slotMaskY = smoothstep(0.15, 0.22, bayFrac.y) * (1.0 - smoothstep(0.78, 0.85, bayFrac.y));
-                float analyticalPane = slotMaskX * slotMaskY;
-                float cleanPane = lerp(smoothstep(0.24, 0.52, winMask), analyticalPane * step(0.15, winMask), saturate(distLod * 1.4));
+                // Analytical pixel-footprint window slot AA stops vertical & horizontal building mullions from aliasing into moire
+                float2 bayPx = max(fwidth(bayCoord) * (1.0 + _VRIsMirrorPass), 0.012);
+                float slotMaskX = smoothstep(0.08 - bayPx.x, 0.15 + bayPx.x, bayFrac.x) * (1.0 - smoothstep(0.85 - bayPx.x, 0.92 + bayPx.x, bayFrac.x));
+                float slotMaskY = smoothstep(0.15 - bayPx.y, 0.22 + bayPx.y, bayFrac.y) * (1.0 - smoothstep(0.78 - bayPx.y, 0.85 + bayPx.y, bayFrac.y));
+                float slotDensity = saturate(1.25 - max(bayPx.x, bayPx.y) * 1.45);
+                float analyticalPane = lerp(0.55, slotMaskX * slotMaskY, slotDensity);
+                float cleanPane = lerp(smoothstep(0.24, 0.52, winMask), analyticalPane * smoothstep(0.08, 0.32, winMask), saturate(distLod * 1.4 + _VRIsMirrorPass));
                 float verticalRoomGlow = lerp(0.72, 1.12, roomFrac.y);
 
                 float occ = saturate(_WindowFill * (0.74 + 0.52 * floorBand));
                 float roomRoll = cellRnd * 0.65 + suiteRnd * 0.35;
-                float isLitRoom = step(1.0 - occ, roomRoll) * cleanPane * isSideWall;
+                float isLitRoom = smoothstep(1.0 - occ - 0.04, 1.0 - occ + 0.04, roomRoll) * cleanPane * isSideWall;
 
                 half3 roomTint = half3(1.0, 0.96, 0.88);
                 float farBoost = lerp(1.0, 0.86, distLod);
 
-                // Rooms behind the glass (no extra geometry)
+                // Rooms behind the glass (rendered within 90m on eye cameras only; saves GPU and eliminates mirror shimmer)
                 half3 windowEmissive = roomTint * (half)(isLitRoom * verticalRoomGlow * lerp(0.78, 1.24, cellRnd) * nightGlowEnv * _EmissivePower * farBoost);
-                float roomLod = RoomLod(roomCoord);
-                if (camDist < 220.0 && cleanPane > 0.05 && isSideWall > 0.2)
+                if (_VRIsMirrorPass < 0.5 && camDist < 90.0 && cleanPane > 0.06 && isSideWall > 0.25 && slotDensity > 0.15)
                 {
+                    float roomLod = RoomLod(roomCoord);
                     float3 dir = float3(dot(-V, tW), dot(-V, bW), dot(-V, geomN));
                     float index = floor(frac(cellRnd * 13.73 + suiteRnd * 7.19 + floorBand * 3.31) * 16.0);
                     half4 r = RoomBox(roomFrac, dir, float3(2.6, 1.7, lerp(4.5, 7.5, suiteRnd)), index, step(0.5, frac(suiteRnd * 5.7)), roomLod);
                     half3 room = r.rgb * lerp(half3(1.07, 0.96, 0.84), half3(0.88, 0.96, 1.06), (half)frac(cellRnd * 9.17));
                     // By day a room is far darker than the street outside; daylight only reaches its front
                     float daylight = lerp(0.42, 0.17, r.w) * lerp(1.0, 0.28, nightGlowEnv);
-                    float lamps = step(1.0 - occ, roomRoll) * lerp(0.13, _EmissivePower * 1.05, nightGlowEnv);
+                    float lamps = smoothstep(1.0 - occ - 0.04, 1.0 - occ + 0.04, roomRoll) * lerp(0.13, _EmissivePower * 1.05, nightGlowEnv);
                     room *= (half)(daylight + lamps);
 
                     // Curtains in flats and lofts, roller blinds in offices, hanging just behind the glass
@@ -374,10 +392,10 @@ Shader "EndlessCarDriving/URP_CityRealDayNight"
                     float home = (sliceIdx == 4 || sliceIdx == 5) ? 1.0 : 0.0;
                     float drape = home * lerp(0.06, 0.34, frac(cellRnd * 6.1)) * step(0.22, frac(suiteRnd * 3.9));
                     float edge = min(behind.x, 1.0 - behind.x);
-                    float curtain = (1.0 - smoothstep(drape - 0.01, drape + 0.01, edge)) * step(0.001, drape);
+                    float curtain = (1.0 - smoothstep(drape - 0.015, drape + 0.015, edge)) * step(0.001, drape);
                     float blindRnd = frac(cellRnd * 5.31 + floor(bayCoord.x) * 0.37);
-                    float blind = (1.0 - home) * step(0.70, blindRnd) * smoothstep(-0.01, 0.01, behind.y - lerp(0.40, 0.75, frac(blindRnd * 17.0)));
-                    float folds = 0.86 + 0.14 * sin(behind.x * 130.0) * saturate(1.0 - camDist / 60.0);
+                    float blind = (1.0 - home) * step(0.70, blindRnd) * smoothstep(-0.015, 0.015, behind.y - lerp(0.40, 0.75, frac(blindRnd * 17.0)));
+                    float folds = 0.86 + 0.14 * sin(behind.x * 130.0) * saturate(1.0 - camDist / 45.0);
                     half3 cloth = lerp(half3(0.74, 0.70, 0.63), half3(0.50, 0.53, 0.58), (half)frac(cellRnd * 3.3)) * (half)folds;
                     half clothLight = (half)(lerp(0.46, 0.10, nightGlowEnv) + lamps * 0.45);
                     room = lerp(room, cloth * clothLight, (half)max(curtain, blind * 0.92));
@@ -385,7 +403,7 @@ Shader "EndlessCarDriving/URP_CityRealDayNight"
                     float reflectance = saturate((lerp(0.17, 0.10, nightGlowEnv) + 0.80 * fresnel) * _GlassReflect);
                     half3 glassCol = room * half3(0.93, 0.97, 0.96) * (half)(1.0 - reflectance) + skyRefl * (half)reflectance
                                    + (half3)mainLight.color * (half)(sunSpec * glassWeight * 0.8);
-                    float interiorBlend = cleanPane * isSideWall * (1.0 - smoothstep(150.0, 220.0, camDist));
+                    float interiorBlend = cleanPane * isSideWall * (1.0 - smoothstep(55.0, 90.0, camDist)) * slotDensity;
                     surfaceCol = lerp(surfaceCol, glassCol, (half)interiorBlend);
                     windowEmissive *= (half)(1.0 - interiorBlend);
                 }

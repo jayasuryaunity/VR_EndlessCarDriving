@@ -305,15 +305,12 @@ Shader "EndlessCarDriving/URP_BiomeTerrain"
                     if (cliffBlend > 0.0) nSteep = SampleTriplanarNormalWS(TEXTURE2D_ARGS(_SteepNormal, sampler_SteepNormal), IN.positionWS, N, absN, _SteepScale, nStr * 1.15);
                     finalN = normalize(lerp(nFlat, nSteep, cliffBlend));
                 }
-                else
+                else if (camDist < 145.0)
                 {
-                    // Gully- and buttress-sized relief for distant faces, from the same rock normal map stretched to ~100 m
-                    // Snow fills the small hollows. A second, larger and rotated layer breaks up the repeat of the first.
-                    float farStr = smoothstep(85.0, 200.0, camDist) * lerp(0.45, 1.0, cliffBlend) * (1.0 - 0.55 * smoothstep(0.35, 0.7, IN.color.b));
-                    float3 rotPos = float3(IN.positionWS.x * 0.80 - IN.positionWS.z * 0.60, IN.positionWS.y, IN.positionWS.x * 0.60 + IN.positionWS.z * 0.80);
-                    float3 nMid = SampleTriplanarNormalWS(TEXTURE2D_ARGS(_SteepNormal, sampler_SteepNormal), IN.positionWS, N, absN, _SteepScale * 0.2, farStr * 0.8);
-                    float3 nBig = SampleTriplanarNormalWS(TEXTURE2D_ARGS(_SteepNormal, sampler_SteepNormal), rotPos, N, absN, _SteepScale * 0.063, farStr);
-                    finalN = normalize(nMid + nBig);
+                    // Single mid-distance buttress relief sample cuts distant mountain GPU fetch load cleanly for 72 FPS
+                    float farStr = smoothstep(85.0, 115.0, camDist) * (1.0 - smoothstep(120.0, 145.0, camDist)) * lerp(0.45, 1.0, cliffBlend) * (1.0 - 0.55 * smoothstep(0.35, 0.7, IN.color.b));
+                    float3 nBig = SampleTriplanarNormalWS(TEXTURE2D_ARGS(_SteepNormal, sampler_SteepNormal), IN.positionWS, N, absN, _SteepScale * 0.08, farStr);
+                    finalN = normalize(nBig);
                 }
                 Light mainLight = GetMainLight();
                 float3 L = normalize(mainLight.direction);
@@ -335,20 +332,23 @@ Shader "EndlessCarDriving/URP_BiomeTerrain"
 
                 half3 litCol = albedo * (skyFill + directLit) * IN.color.a + (half3)mainLight.color * (half)spec;
 
-                // Nighttime moonlit alpine & desert canyon atmosphere (clearly visible under silvery moonlight)
+                // Nighttime moonlit alpine & desert canyon atmosphere (skip transcendental work during Day)
                 float nightBoost = smoothstep(0.25, 0.90, _EnvNightFactor);
-                float moonRim = pow(max(1e-4, 1.0 - saturate(dot(finalN, V))), 2.6) * saturate(finalN.y * 0.6 + 0.4);
-                half3 nightMoonTint = lerp(half3(0.30, 0.44, 0.66), half3(0.38, 0.34, 0.48), (half)_IsDesertMode);
-                litCol *= lerp(1.0h, 0.68h, (half)nightBoost);
-                // Scaled by the surface colour: a flat add made grass and rock look snow-covered at grazing angles
-                litCol += nightMoonTint * (albedo * 1.5h + 0.03h) * (half)(moonRim * nightBoost * 0.6);
+                if (nightBoost > 0.01)
+                {
+                    float moonRim = pow(max(1e-4, 1.0 - saturate(dot(finalN, V))), 2.6) * saturate(finalN.y * 0.6 + 0.4);
+                    half3 nightMoonTint = lerp(half3(0.30, 0.44, 0.66), half3(0.38, 0.34, 0.48), (half)_IsDesertMode);
+                    litCol *= lerp(1.0h, 0.68h, (half)nightBoost);
+                    // Scaled by the surface colour: a flat add made grass and rock look snow-covered at grazing angles
+                    litCol += nightMoonTint * (albedo * 1.5h + 0.03h) * (half)(moonRim * nightBoost * 0.6);
 
-                // Subtle highway verge streetlight spill onto nearest low shoulders
-                float nearRoad = (1.0 - smoothstep(13.0, 25.0, abs(IN.positionWS.x))) * (1.0 - smoothstep(2.5, 8.0, IN.positionWS.y));
-                float poolCycle = 0.5 + 0.5 * cos((IN.positionWS.z - 20.0) * (6.2831853 / 40.0));
-                float pool = pow(max(1e-4, poolCycle), 2.6) * nearRoad * nightBoost;
-                half3 lampCol = lerp(half3(0.66, 0.82, 0.95), half3(1.0, 0.72, 0.42), step(0.0, sin(IN.positionWS.z * 0.0523599)));
-                litCol += albedo * lampCol * (half)(pool * 0.70); // light on the ground, not paint: a flat add looked like water
+                    // Subtle highway verge streetlight spill onto nearest low shoulders
+                    float nearRoad = (1.0 - smoothstep(13.0, 25.0, abs(IN.positionWS.x))) * (1.0 - smoothstep(2.5, 8.0, IN.positionWS.y));
+                    float poolCycle = 0.5 + 0.5 * cos((IN.positionWS.z - 20.0) * (6.2831853 / 40.0));
+                    float pool = pow(max(1e-4, poolCycle), 2.6) * nearRoad * nightBoost;
+                    half3 lampCol = lerp(half3(0.66, 0.82, 0.95), half3(1.0, 0.72, 0.42), step(0.0, sin(IN.positionWS.z * 0.0523599)));
+                    litCol += albedo * lampCol * (half)(pool * 0.70); // light on the ground, not paint: a flat add looked like water
+                }
 
                 litCol = MixFog(litCol, IN.fogFactor);
                 return half4(litCol, 1.0);

@@ -102,6 +102,7 @@ namespace EndlessCarDriving.EditorTools
             AssetDatabase.Refresh();
             // The Set2 FBX is missing rims, lamp lenses and glass on several vehicles; put them back after every rebuild
             TrafficVehicleRepair.RepairAll();
+            TrafficPerformanceOptimizer.OptimizeAll();
             var allPrefabs = new List<GameObject>();
             foreach (string folder in new[] { PrefabRootDir + "/Set1", PrefabRootDir + "/Set2" })
             {

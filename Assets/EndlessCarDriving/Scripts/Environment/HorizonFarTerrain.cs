@@ -14,8 +14,9 @@ namespace EndlessCarDriving.Environment
     {
         private const float TileLength = 960f;
         private const int TileCount = 5;
-        private const int Rows = 65;
+        private const int Rows = 49;
         private const float KeepBehind = 700f;
+        private const int EnvMainOnlyLayer = 9;
 
         private static readonly int DistantTerrainId = Shader.PropertyToID("_DistantTerrain");
 
@@ -46,7 +47,7 @@ namespace EndlessCarDriving.Environment
             tiles = new Tile[TileCount];
             for (int i = 0; i < TileCount; i++)
             {
-                var go = new GameObject($"DistantMountains_{i}");
+                var go = new GameObject($"DistantMountains_{i}") { layer = EnvMainOnlyLayer };
                 go.transform.SetParent(transform, false);
                 var strip = new HorizonTerrainStrip(go.name, columns, Rows, TileLength, true, triangles);
                 go.AddComponent<MeshFilter>().sharedMesh = strip.Mesh;
@@ -100,15 +101,15 @@ namespace EndlessCarDriving.Environment
             return m;
         }
 
-        // Coarse under the roadside chunks (0..285 m), then 12 m cells widening with distance
+        // Coarse under the roadside chunks (0..285 m), then 16 m cells widening with distance
         private static NativeArray<float> BuildColumns()
         {
             var list = new List<float> { -13f, 0f, 13f, 40f, 80f, 130f, 180f, 230f, 262f, 285f };
-            float x = 285f, step = 12f;
+            float x = 285f, step = 16f;
             while (x < 2600f)
             {
                 x += step;
-                step *= 1.025f;
+                step *= 1.032f;
                 list.Add(x);
             }
             list.Add(x + step);

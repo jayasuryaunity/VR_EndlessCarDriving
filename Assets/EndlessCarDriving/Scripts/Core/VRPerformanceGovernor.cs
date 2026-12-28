@@ -18,11 +18,13 @@ namespace EndlessCarDriving.Core
         // Index in the renderer list of Mobile_RPAsset. Renderer 0 stays the default for mirrors and UI cameras.
         private const int OnTileRendererIndex = 1;
 
-        // XRDisplaySubsystem.foveatedRenderingLevel; Quest maps 0.5 to its Medium setting
-        private static readonly float[] FoveationSteps = { 0.25f, 0.5f, 0.75f, 1f };
+        // Center-supersampling + SubsampledLayout trick: keep renderScale high (1.14x) in the center view while peripheral foveation (0.36..0.62) preserves 72 FPS.
+        private static readonly float[] FoveationSteps = { 0.36f, 0.50f, 0.62f };
+        private static readonly float[] QuestRenderScales = { 1.14f, 1.08f, 1.02f };
         private const int StartStep = 1;
         private const int MaxStep = 2;
-        private const float CheckInterval = 1.5f;
+        private const float CheckInterval = 1.0f;
+        private const float ScaleCooldown = 2.5f;
         private const float HudInterval = 0.5f;
 
         private static readonly List<XRDisplaySubsystem> Displays = new List<XRDisplaySubsystem>();
@@ -30,9 +32,10 @@ namespace EndlessCarDriving.Core
         private Camera eye;
         private XRDisplaySubsystem display;
         private int step = StartStep;
+        private int scaleIndex;
         private bool onTile;
         private float gpuMs, cpuMs;
-        private float nextCheck, nextHud;
+        private float nextCheck, nextScaleCheck, nextHud;
         private int hudFrames;
         private float hudTime, hudWorst;
         private TextMeshPro hud;
@@ -47,14 +50,22 @@ namespace EndlessCarDriving.Core
         private void Start()
         {
             if (eye == null) eye = GetComponent<Camera>();
-            if (Application.platform == RuntimePlatform.Android) SetOnTile(true);
+            // Stay on Renderer 0 (Mobile_Renderer): On-Tile PostProcess merges 4x MSAA scene buffers with Quest's 1x XR backbuffer and breaks Vulkan RenderPass creation.
+            SetOnTile(false);
         }
 
         private void SetOnTile(bool on)
         {
             var asset = GraphicsSettings.currentRenderPipeline as UniversalRenderPipelineAsset;
-            if (asset == null || asset.rendererDataList.Length <= OnTileRendererIndex) return;
-            eye.GetUniversalAdditionalCameraData().SetRenderer(on ? OnTileRendererIndex : 0);
+            if (asset == null) return;
+            if (on && (asset.rendererDataList.Length <= OnTileRendererIndex || (Application.platform == RuntimePlatform.Android && asset.msaaSampleCount > 1)))
+            {
+                on = false;
+            }
+            if (eye != null)
+            {
+                eye.GetUniversalAdditionalCameraData().SetRenderer(on ? OnTileRendererIndex : 0);
+            }
             onTile = on;
         }
 
@@ -103,12 +114,34 @@ namespace EndlessCarDriving.Core
             float refresh = XRDevice.refreshRate > 1f ? XRDevice.refreshRate : 72f;
             float load = gpuMs / (1000f / refresh);
             int target = step;
-            if (load > 0.92f) target++;
+            if (load > 0.88f) target++;
             else if (load < 0.68f) target--;
             target = Mathf.Clamp(target, 0, MaxStep);
-            if (target == step) return;
-            step = target;
-            display.foveatedRenderingLevel = FoveationSteps[step];
+            if (target != step)
+            {
+                step = target;
+                display.foveatedRenderingLevel = FoveationSteps[step];
+            }
+
+            // Secondary guardrail: keep 1.14x supersampled center sharp unless max foveation still exceeds GPU budget
+            if (Application.platform == RuntimePlatform.Android && Time.unscaledTime >= nextScaleCheck)
+            {
+                int desiredScale = scaleIndex;
+                if (step == MaxStep && load > 0.91f && scaleIndex < QuestRenderScales.Length - 1)
+                    desiredScale++;
+                else if (step == 0 && load < 0.72f && scaleIndex > 0)
+                    desiredScale--;
+
+                if (desiredScale != scaleIndex)
+                {
+                    scaleIndex = desiredScale;
+                    nextScaleCheck = Time.unscaledTime + ScaleCooldown;
+                    float s = QuestRenderScales[scaleIndex];
+                    if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp)
+                        urp.renderScale = s;
+                    XRSettings.eyeTextureResolutionScale = s;
+                }
+            }
         }
 
         private void ToggleHud()

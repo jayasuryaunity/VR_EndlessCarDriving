@@ -343,7 +343,7 @@ namespace EndlessCarDriving.Environment
                         carCabinLight.shadows = LightShadows.None;
                     }
                 }
-                carCabinLight.enabled = (mode == TimeOfDayMode.Night);
+                carCabinLight.enabled = false; // Analytical Night dome fill runs directly inside cockpit & glove shaders
 
                 if (cabinAmbient == null) cabinAmbient = playerCar.GetComponentInChildren<Vehicle.CockpitAmbientLight>(true);
                 if (cabinAmbient != null) cabinAmbient.SetOn(mode == TimeOfDayMode.Night);

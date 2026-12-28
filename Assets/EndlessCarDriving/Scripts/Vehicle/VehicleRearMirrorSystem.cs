@@ -17,11 +17,11 @@ namespace EndlessCarDriving.Vehicle
         [SerializeField] private MeshRenderer rightMirrorRenderer;
 
         [Header("Mirror Render Settings")]
-        [SerializeField] private int centerWidth = 512;
-        [SerializeField] private int centerHeight = 168;
-        [SerializeField] private int sideWidth = 256;
-        [SerializeField] private int sideHeight = 192;
-        [SerializeField] private float mirrorFarClip = 88f;
+        [SerializeField] private int centerWidth = 640;
+        [SerializeField] private int centerHeight = 208;
+        [SerializeField] private int sideWidth = 320;
+        [SerializeField] private int sideHeight = 240;
+        [SerializeField] private float mirrorFarClip = 72f;
         [SerializeField] private bool staggerSideMirrors = true;
         [SerializeField] private Shader mirrorShaderAsset;
 
@@ -37,6 +37,10 @@ namespace EndlessCarDriving.Vehicle
         private static readonly int MirrorCrackAmountId = Shader.PropertyToID("_CrackAmount");
         private static readonly int MirrorDataTexId = Shader.PropertyToID("_MirrorDataTex");
         private static readonly int MirrorNormTexId = Shader.PropertyToID("_MirrorNormTex");
+        private static readonly int VRMipBoostId = Shader.PropertyToID("_VRRenderMipBoost");
+        private static readonly int VRMirrorPassId = Shader.PropertyToID("_VRIsMirrorPass");
+
+        private bool mirrorPassGlobalsActive;
 
         private Camera centerCam;
         private Camera leftCam;
@@ -71,8 +75,49 @@ namespace EndlessCarDriving.Vehicle
             }
         }
 
+        private void OnEnable()
+        {
+            UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering += HandleBeginCameraRendering;
+            UnityEngine.Rendering.RenderPipelineManager.endCameraRendering += HandleEndCameraRendering;
+        }
+
+        private void OnDisable()
+        {
+            UnityEngine.Rendering.RenderPipelineManager.beginCameraRendering -= HandleBeginCameraRendering;
+            UnityEngine.Rendering.RenderPipelineManager.endCameraRendering -= HandleEndCameraRendering;
+            RestoreMirrorPassGlobals();
+        }
+
+        private void HandleBeginCameraRendering(UnityEngine.Rendering.ScriptableRenderContext ctx, Camera cam)
+        {
+            if (cam == null) return;
+            if (cam == centerCam || cam == leftCam || cam == rightCam)
+            {
+                Shader.SetGlobalFloat(VRMipBoostId, 0.95f);
+                Shader.SetGlobalFloat(VRMirrorPassId, 1.0f);
+                mirrorPassGlobalsActive = true;
+            }
+            else if (mirrorPassGlobalsActive)
+            {
+                RestoreMirrorPassGlobals();
+            }
+        }
+
+        private void HandleEndCameraRendering(UnityEngine.Rendering.ScriptableRenderContext ctx, Camera cam)
+        {
+            if (mirrorPassGlobalsActive) RestoreMirrorPassGlobals();
+        }
+
+        private void RestoreMirrorPassGlobals()
+        {
+            mirrorPassGlobalsActive = false;
+            Shader.SetGlobalFloat(VRMipBoostId, 0.0f);
+            Shader.SetGlobalFloat(VRMirrorPassId, 0.0f);
+        }
+
         private void OnDestroy()
         {
+            RestoreMirrorPassGlobals();
             if (gm != null)
                 gm.OnTimeOfDayChanged -= HandleTimeOfDayChanged;
 
@@ -209,7 +254,8 @@ namespace EndlessCarDriving.Vehicle
             rt.name = $"RT_{camName}";
             rt.filterMode = FilterMode.Bilinear;
             rt.wrapMode = TextureWrapMode.Clamp;
-            rt.antiAliasing = 2;
+            rt.anisoLevel = 4;
+            rt.antiAliasing = 4; // 4x tile-memory MSAA inside mirror cameras eliminates jagged lane lines & building edges
             rt.Create();
             cam.targetTexture = rt;
 
@@ -231,11 +277,11 @@ namespace EndlessCarDriving.Vehicle
         {
             if (!initialized) return;
 
-            // Keep mirrors scheduled inside URP's native camera loop instead of manual LateUpdate cam.Render()
+            // Stagger initial snap 1 mirror per frame across first 3 frames to avoid startup GPU spike.
             bool isPlaying = gm != null && gm.CurrentState == GameState.Playing;
             if (!initialSnapRendered)
             {
-                SetMirrorCamerasEnabled(true, true, true);
+                SetMirrorCamerasEnabled(initialSnapFramesRemaining == 2, initialSnapFramesRemaining == 1, initialSnapFramesRemaining == 0);
                 if (initialSnapFramesRemaining > 0)
                     initialSnapFramesRemaining--;
                 else
@@ -257,9 +303,9 @@ namespace EndlessCarDriving.Vehicle
                 return;
             }
 
-            // Render on even frames only (Center 25%, Left 12.5%, Right 12.5%; 0 mirrors on odd frames for 72-90 VR FPS)
-            int m = Time.frameCount & 7;
-            SetMirrorCamerasEnabled(m == 0 || m == 4, m == 2, m == 6);
+            // Render at most 1 mirror per frame across a 6-frame cycle (Center 24 Hz, Left/Right 12 Hz at 72 FPS)
+            int m = Time.frameCount % 6;
+            SetMirrorCamerasEnabled(m == 0 || m == 3, m == 1, m == 4);
         }
 
         private void SetMirrorCamerasEnabled(bool centerOn, bool leftOn, bool rightOn)

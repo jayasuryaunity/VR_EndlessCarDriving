@@ -62,6 +62,7 @@ Shader "EndlessCarDriving/URP_RacingGlove"
                 half   _Sheen;
             CBUFFER_END
 
+            float _EnvNightFactor;
             half4 _EnvSkyHorizonColor;
             half4 _EnvSkyZenithColor;
 
@@ -113,6 +114,14 @@ Shader "EndlessCarDriving/URP_RacingGlove"
                 half rim = 1.0h - saturate(dot(N, V));
                 // Fine fibres catch the light at the edge, rubber and carbon reflect the sky there
                 color += fill * (rim * rim * rim * lerp(_Sheen * 0.35h, 0.45h, gloss));
+
+                half nightDomeMask = (half)smoothstep(0.25, 0.90, _EnvNightFactor);
+                if (nightDomeMask > 0.001h)
+                {
+                    half3 domeDir = normalize(half3(-0.18h, 0.92h, 0.35h));
+                    half dWrap = saturate(dot(N, domeDir) * 0.55h + 0.45h);
+                    color += albedo * half3(0.92h, 0.94h, 1.00h) * (dWrap * 0.24h * nightDomeMask);
+                }
 
                 #ifdef _ADDITIONAL_LIGHTS
                 uint count = GetAdditionalLightsCount();
