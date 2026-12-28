@@ -7,7 +7,7 @@ namespace EndlessCarDriving.Environment
 {
     /// <summary>
     /// Runtime procedural biome terrain &amp; GPU-instanced prop generator for the 12-chunk highway pool.
-    /// Drives a 42-slot (5,040m) continuous scenic loop:
+    /// Drives a 76-slot (9,120m) continuous scenic loop: city, forest, mountain pass, desert, palm coast, redwoods.
     ///   - City Zone:     16 slots (1,920m) — unique non-repeating 360° skyscrapers &amp; coastal palms/pines
     ///   - Mountain Pass: 13 slots (1,560m) — continuous world-Z ridged multifractal granite peaks, boulders &amp; pine forests
     ///   - Red-Rock Desert: 13 slots (1,560m) — continuous world-Z domain-warped dunes, Monument-Valley mesas, arches &amp; cacti
@@ -20,12 +20,48 @@ namespace EndlessCarDriving.Environment
             City = 0,
             Mountain = 1,
             Desert = 2,
-            Forest = 3
+            Forest = 3,
+            Coast = 4,
+            Redwood = 5
         }
 
-        [Header("Loop Configuration (52 slots = 6,240m)")]
+        /// <summary>Light props of the coast, the redwoods and the high desert. Built by ScenicPropsBuilder.</summary>
+        public enum ScenicKind
+        {
+            Palm, RedwoodTrunk, RedwoodCrown, RedwoodCrownFar, UtilityPole, LogPile, JoshuaTree, FerrisWheel,
+            PalmLeaning, PalmFar, PalmLeaningFar, Count
+        }
+
+        [System.Serializable]
+        public sealed class ScenicProp
+        {
+            public Mesh mesh;
+            public Material[] materials; // one per submesh
+            public int slotsAhead;       // drawn up to this many chunks ahead
+        }
+
+        public const int CycleSlots = 76;
+        public const float PoleSpacing = 40f;
+        private const int FirstPoleSlot = 44, EndPoleSlot = 62; // high desert and the whole coast
+        private const int FirstJoshuaSlot = 44;
+        private const int FerrisWheelSlot = 55;
+        private const float PalmDetailDistance = 70f; // light palms take over from here on
+
+        /// <summary>The loop plan. HorizonTerrainField and URP_CoastalOcean use the same slots.</summary>
+        public static BiomeKind BiomeForCycle(int cycle)
+        {
+            if (cycle < 14 || cycle >= 74) return BiomeKind.City; // 74, 75, 0-13
+            if (cycle < 24) return BiomeKind.Forest;
+            if (cycle < 37) return BiomeKind.Mountain;
+            if (cycle < 50) return BiomeKind.Desert;
+            if (cycle < 62) return BiomeKind.Coast;
+            return BiomeKind.Redwood;
+        }
+
+        public static int WrapSlot(int worldSlot) => ((worldSlot % CycleSlots) + CycleSlots) % CycleSlots;
+
+        [Header("Loop Configuration")]
         [SerializeField] private float chunkLengthMeters = 120f;
-        [SerializeField] private int cycleSlotCount = 52;
 
         [Header("Pooled Chunk References")]
         [SerializeField] private Transform[] chunkRoots;
@@ -34,7 +70,13 @@ namespace EndlessCarDriving.Environment
         [SerializeField] private MeshFilter[] biomeTerrainFilters;
         [SerializeField] private MeshRenderer[] biomeTerrainRenderers;
         [SerializeField] private GameObject[] biomeGutterObjects;
-        [SerializeField] private GameObject[] guardrailObjects;
+
+        [Header("Roadside Barriers (built by RoadsideBarrierBuilder)")]
+        [SerializeField] private MeshFilter[] barrierFilters; // one per chunk
+        [SerializeField] private Mesh guardrailMesh;          // steel rail on posts: open country
+        [SerializeField] private Mesh guardrailDistantMesh;
+        [SerializeField] private Mesh parapetMesh;            // concrete with a handrail: city and bridge
+        [SerializeField] private Mesh tunnelParapetMesh;
 
         [Header("Landmark Meshes & Materials")]
         [SerializeField] private Material concreteStructMaterial;
@@ -47,6 +89,8 @@ namespace EndlessCarDriving.Environment
         [SerializeField] private Mesh bridgeCableExitMesh;
         [SerializeField] private Mesh tunnelSegmentMesh;
         [SerializeField] private Mesh tunnelFanMesh;
+        [SerializeField] private Mesh tunnelSegmentDistantMesh; // light versions, built by TunnelLodBuilder
+        [SerializeField] private Mesh tunnelFanDistantMesh;
         [SerializeField] private Material tunnelFanMaterial;
         [SerializeField] private Mesh flyoverInterchangeMesh;
 
@@ -55,7 +99,11 @@ namespace EndlessCarDriving.Environment
         [SerializeField] private Material desertTerrainMaterial;
 
         [Header("City Instanced Meshes & Materials")]
-        [SerializeField] private Mesh[] buildingArchetypes; // 8 clean 360° skyscraper archetypes
+        [SerializeField] private Mesh[] buildingArchetypes;        // 8 building types with full street-level detail
+        [SerializeField] private Mesh[] buildingDistantArchetypes; // same 8, few triangles, for back rows and far slots
+        [SerializeField] private Mesh[] streetPropMeshes;          // footpath furniture for one side of a chunk, 2 variants
+        [SerializeField] private Mesh promenadePropMesh;           // sea railing, lamps and benches
+        [SerializeField] private Material streetPropMaterial;
         [SerializeField] private Material buildingMaterial;
         [SerializeField] private Mesh palmMesh;
         [SerializeField] private Material[] palmMaterials;
@@ -83,6 +131,9 @@ namespace EndlessCarDriving.Environment
         [SerializeField] private Mesh agaveMesh;
         [SerializeField] private Material desertFloraMaterial;
 
+        [Header("Coast, Redwood & High Desert Props (indexed by ScenicKind)")]
+        [SerializeField] private ScenicProp[] scenicProps;
+
         // Roadside terrain grid per side. HorizonFarTerrain continues the same height field beyond TerrainMaxX.
         private const int GridX = 36;
         private const int GridZ = 41;
@@ -99,8 +150,11 @@ namespace EndlessCarDriving.Environment
             public BiomeKind biome = BiomeKind.City;
             public HorizonTerrainStrip terrain;
 
-            public readonly List<Matrix4x4>[] buildingMatrices = new List<Matrix4x4>[8];
-            public readonly List<Matrix4x4> palmMatrices = new List<Matrix4x4>(32);
+            public readonly List<Matrix4x4>[] buildingMatrices = new List<Matrix4x4>[8];     // facing the road
+            public readonly List<Matrix4x4>[] backBuildingMatrices = new List<Matrix4x4>[8]; // rows behind
+            public readonly List<Matrix4x4>[] streetPropMatrices = { new List<Matrix4x4>(2), new List<Matrix4x4>(2) };
+            public readonly List<Matrix4x4> promenadeMatrices = new List<Matrix4x4>(1);
+            public readonly List<Matrix4x4>[] scenicMatrices = new List<Matrix4x4>[(int)ScenicKind.Count];
             public readonly List<Matrix4x4> pineMatrices = new List<Matrix4x4>(48);
             public readonly List<Matrix4x4> shrubMatrices = new List<Matrix4x4>(32);
             public readonly List<Matrix4x4>[] firMatrices = new List<Matrix4x4>[3];
@@ -127,7 +181,12 @@ namespace EndlessCarDriving.Environment
 
             public ChunkPoolState()
             {
-                for (int i = 0; i < 8; i++) buildingMatrices[i] = new List<Matrix4x4>(12);
+                for (int i = 0; i < scenicMatrices.Length; i++) scenicMatrices[i] = new List<Matrix4x4>(16);
+                for (int i = 0; i < 8; i++)
+                {
+                    buildingMatrices[i] = new List<Matrix4x4>(8);
+                    backBuildingMatrices[i] = new List<Matrix4x4>(12);
+                }
                 for (int i = 0; i < 3; i++) firMatrices[i] = new List<Matrix4x4>(24);
                 for (int i = 0; i < 2; i++)
                 {
@@ -145,8 +204,14 @@ namespace EndlessCarDriving.Environment
 
             public void ClearProps()
             {
-                for (int i = 0; i < 8; i++) buildingMatrices[i].Clear();
-                palmMatrices.Clear();
+                for (int i = 0; i < 8; i++)
+                {
+                    buildingMatrices[i].Clear();
+                    backBuildingMatrices[i].Clear();
+                }
+                for (int i = 0; i < 2; i++) streetPropMatrices[i].Clear();
+                promenadeMatrices.Clear();
+                for (int i = 0; i < scenicMatrices.Length; i++) scenicMatrices[i].Clear();
                 pineMatrices.Clear();
                 shrubMatrices.Clear();
                 for (int i = 0; i < 3; i++) firMatrices[i].Clear();
@@ -198,10 +263,14 @@ namespace EndlessCarDriving.Environment
             initialized = true;
 
             EnableInstancing(buildingMaterial);
+            EnableInstancing(streetPropMaterial);
             EnableInstancing(mountainTerrainMaterial);
             EnableInstancing(desertTerrainMaterial);
             EnableInstancing(shrubMaterial);
             EnableInstancing(desertFloraMaterial);
+            if (scenicProps != null)
+                foreach (ScenicProp prop in scenicProps)
+                    if (prop.materials != null) foreach (var m in prop.materials) EnableInstancing(m);
             if (palmMaterials != null) foreach (var m in palmMaterials) EnableInstancing(m);
             if (pineMaterials != null) foreach (var m in pineMaterials) EnableInstancing(m);
             if (firTreeMaterials != null) foreach (var m in firTreeMaterials) EnableInstancing(m);
@@ -296,18 +365,7 @@ namespace EndlessCarDriving.Environment
                 mat.enableInstancing = true;
         }
 
-        public BiomeKind GetBiomeForSlot(int worldSlot)
-        {
-            int cycle = ((worldSlot % cycleSlotCount) + cycleSlotCount) % cycleSlotCount;
-            // Slots [50, 51, 0..13] -> 16 slots (1,920m) City
-            // Slots [14..23]       -> 10 slots (1,200m) Dense Redwood/Pine Forest Highway
-            // Slots [24..36]       -> 13 slots (1,560m) Mountain Pass
-            // Slots [37..49]       -> 13 slots (1,560m) Red-Rock Desert
-            if (cycle >= 14 && cycle <= 23) return BiomeKind.Forest;
-            if (cycle >= 24 && cycle <= 36) return BiomeKind.Mountain;
-            if (cycle >= 37 && cycle <= 49) return BiomeKind.Desert;
-            return BiomeKind.City;
-        }
+        public BiomeKind GetBiomeForSlot(int worldSlot) => BiomeForCycle(WrapSlot(worldSlot));
 
         public void OnChunkSlotAssigned(int poolIdx, int worldSlot)
         {
@@ -338,7 +396,7 @@ namespace EndlessCarDriving.Environment
             bool isMtn = biome == BiomeKind.Mountain;
             bool isDes = biome == BiomeKind.Desert;
 
-            int cycleSlot = ((worldSlot % cycleSlotCount) + cycleSlotCount) % cycleSlotCount;
+            int cycleSlot = WrapSlot(worldSlot);
             bool isBridgeSpan = isCity && (cycleSlot >= 7 && cycleSlot <= 9);
             bool isTunnelSpan = isMtn && (cycleSlot >= 29 && cycleSlot <= 31);
             bool isFlyoverSlot = isCity && (cycleSlot == 3 || cycleSlot == 11);
@@ -350,18 +408,15 @@ namespace EndlessCarDriving.Environment
                 streetFurnitureVisuals[poolIdx].SetActive(!isTunnelSpan);
 
             if (biomeGutterObjects != null && poolIdx < biomeGutterObjects.Length && biomeGutterObjects[poolIdx] != null)
-                biomeGutterObjects[poolIdx].SetActive(!isCity && !isTunnelSpan);
-
-            if (guardrailObjects != null && poolIdx < guardrailObjects.Length && guardrailObjects[poolIdx] != null)
-                guardrailObjects[poolIdx].SetActive(!isTunnelSpan);
+                biomeGutterObjects[poolIdx].SetActive(false); // the guardrail mesh brings its own gravel shoulder
 
             if (biomeTerrainRenderers != null && poolIdx < biomeTerrainRenderers.Length && biomeTerrainRenderers[poolIdx] != null)
             {
                 biomeTerrainRenderers[poolIdx].gameObject.SetActive(!isCity);
                 if (!isCity)
                 {
-                    bool touchesDesertJoint = GetBiomeForSlot(worldSlot - 1) == BiomeKind.Mountain && isDes
-                                           || GetBiomeForSlot(worldSlot + 1) == BiomeKind.Desert && isMtn;
+                    bool touchesDesertJoint = isDes != (GetBiomeForSlot(worldSlot - 1) == BiomeKind.Desert)
+                                           || isDes != (GetBiomeForSlot(worldSlot + 1) == BiomeKind.Desert);
                     biomeTerrainRenderers[poolIdx].sharedMaterial = touchesDesertJoint ? biomeBlendMaterial : isDes ? desertTerrainMaterial : mountainTerrainMaterial;
                     biomeTerrainRenderers[poolIdx].enabled = false; // shown again by UpdateTerrain once the new mesh is in
                     st.terrain.Schedule(worldSlot * chunkLengthMeters);
@@ -415,16 +470,36 @@ namespace EndlessCarDriving.Environment
             {
                 PopulateDesertProps(st, worldSlot);
             }
+            else if (biome == BiomeKind.Coast) PopulateCoastProps(st, worldSlot);
+            else PopulateRedwoodProps(st, worldSlot);
+
+            PlaceUtilityPoles(st, cycleSlot, slotStartZ);
+        }
+
+        private void RefreshBarriers()
+        {
+            for (int i = 0; barrierFilters != null && i < barrierFilters.Length && i < poolStates.Length; i++)
+            {
+                ChunkPoolState st = poolStates[i];
+                if (barrierFilters[i] == null || st.assignedWorldSlot == int.MinValue) continue;
+                int cycle = WrapSlot(st.assignedWorldSlot);
+                Mesh mesh = st.biome == BiomeKind.City ? parapetMesh
+                    : cycle >= 29 && cycle <= 31 ? tunnelParapetMesh
+                    : st.assignedWorldSlot > currentAnchorSlot + 1 ? guardrailDistantMesh : guardrailMesh;
+                if (barrierFilters[i].sharedMesh != mesh) barrierFilters[i].sharedMesh = mesh;
+            }
         }
 
         private void LateUpdate()
         {
             if (!initialized || poolStates == null) return;
+            RefreshBarriers();
 
             int minNear = currentAnchorSlot - 1;
             int maxNear = currentAnchorSlot + 3;
             int maxHero = currentAnchorSlot + 2;
             int maxLandmarkSlot = currentAnchorSlot + 4;
+            RefreshCullViews();
 
             // Update global procedural tunnel Z-bounds so road asphalt & barriers smoothly receive sheltered tunnel lighting
             float tunMinZ = float.MaxValue;
@@ -442,30 +517,48 @@ namespace EndlessCarDriving.Environment
             }
             Shader.SetGlobalVector(EnvTunnelBoundsId, hasTunnel ? new Vector4(tunMinZ, tunMaxZ, 10f, 1f) : Vector4.zero);
 
-            // 1. City Buildings (8 archetypes) — ahead buildings draw on Layer 9 (skipped by rear mirrors)
-            if (buildingArchetypes != null && buildingMaterial != null)
+            // 1. City buildings. Full detail only for the row facing the road in the nearest slots; everything else uses
+            //    the light version. Slots ahead draw on layer 9, which the rear mirrors skip.
+            if (buildingMaterial != null)
             {
-                int count = Mathf.Min(8, buildingArchetypes.Length);
-                for (int a = 0; a < count; a++)
+                for (int a = 0; a < 8; a++)
                 {
-                    Mesh m = buildingArchetypes[a];
-                    if (m == null) continue;
+                    Mesh near = PickMesh(buildingArchetypes, a), distant = PickMesh(buildingDistantArchetypes, a) ?? near;
                     batchBuffer.Clear();
                     batchAheadBuffer.Clear();
                     for (int p = 0; p < poolStates.Length; p++)
                     {
                         var ps = poolStates[p];
-                        if (ps.biome != BiomeKind.City) continue;
-                        if (ps.assignedWorldSlot >= minNear && ps.assignedWorldSlot <= currentAnchorSlot)
-                            batchBuffer.AddRange(ps.buildingMatrices[a]);
-                        else if (ps.assignedWorldSlot > currentAnchorSlot && ps.assignedWorldSlot <= maxNear + 1)
-                            batchAheadBuffer.AddRange(ps.buildingMatrices[a]);
+                        if (ps.biome != BiomeKind.City || ps.assignedWorldSlot < minNear || ps.assignedWorldSlot > maxHero) continue;
+                        bool ahead = ps.assignedWorldSlot > currentAnchorSlot;
+                        AddVisible(ahead ? batchAheadBuffer : batchBuffer, ps.buildingMatrices[a], near, !ahead);
                     }
-                    RenderBatch(m, buildingMaterial, 0, batchBuffer, 0);
-                    RenderBatch(m, buildingMaterial, 0, batchAheadBuffer, EnvMainOnlyLayer);
+                    RenderBatch(near, buildingMaterial, 0, batchBuffer, 0);
+                    RenderBatch(near, buildingMaterial, 0, batchAheadBuffer, EnvMainOnlyLayer);
+
+                    batchBuffer.Clear();
+                    batchAheadBuffer.Clear();
+                    for (int p = 0; p < poolStates.Length; p++)
+                    {
+                        var ps = poolStates[p];
+                        if (ps.biome != BiomeKind.City || ps.assignedWorldSlot < minNear) continue;
+                        bool ahead = ps.assignedWorldSlot > currentAnchorSlot;
+                        List<Matrix4x4> target = ahead ? batchAheadBuffer : batchBuffer;
+                        AddVisible(target, ps.backBuildingMatrices[a], distant, !ahead);
+                        if (ps.assignedWorldSlot > maxHero) AddVisible(target, ps.buildingMatrices[a], distant, !ahead);
+                    }
+                    RenderBatch(distant, buildingMaterial, 0, batchBuffer, 0);
+                    RenderBatch(distant, buildingMaterial, 0, batchAheadBuffer, EnvMainOnlyLayer);
                 }
             }
 
+            // Footpath furniture and the promenade
+            if (streetPropMaterial != null)
+            {
+                RenderLandmarkPool(PickMesh(streetPropMeshes, 0), streetPropMaterial, 0, s => s.streetPropMatrices[0], minNear, currentAnchorSlot, maxHero);
+                RenderLandmarkPool(PickMesh(streetPropMeshes, 1), streetPropMaterial, 0, s => s.streetPropMatrices[1], minNear, currentAnchorSlot, maxHero);
+                RenderLandmarkPool(promenadePropMesh, streetPropMaterial, 0, s => s.promenadeMatrices, minNear, currentAnchorSlot, maxHero);
+            }
             // 2. Downloaded Trees (Folder 1, Folder 3, Folder 4, Folder 5 LOD2) & Bushes
             if (tree1Meshes != null && tree1Materials != null && tree1Materials.Length >= 2)
             {
@@ -478,11 +571,11 @@ namespace EndlessCarDriving.Environment
                     for (int p = 0; p < poolStates.Length; p++)
                     {
                         var ps = poolStates[p];
-                        if (ps.biome != BiomeKind.City && ps.biome != BiomeKind.Forest && ps.biome != BiomeKind.Mountain) continue;
+                        if (ps.biome == BiomeKind.Desert) continue;
                         if (ps.assignedWorldSlot >= minNear && ps.assignedWorldSlot <= currentAnchorSlot)
-                            batchBuffer.AddRange(ps.tree1Matrices[t]);
+                            AddVisible(batchBuffer, ps.tree1Matrices[t], tree1Meshes[t], true);
                         else if (ps.assignedWorldSlot > currentAnchorSlot && ps.assignedWorldSlot <= maxNear)
-                            batchAheadBuffer.AddRange(ps.tree1Matrices[t]);
+                            AddVisible(batchAheadBuffer, ps.tree1Matrices[t], tree1Meshes[t], false);
                     }
                     RenderBatch(tree1Meshes[t], tree1Materials[0], 0, batchBuffer, 0);
                     RenderBatch(tree1Meshes[t], tree1Materials[1], 1, batchBuffer, 0);
@@ -498,7 +591,7 @@ namespace EndlessCarDriving.Environment
                 {
                     var ps = poolStates[p];
                     if (ps.assignedWorldSlot >= currentAnchorSlot && ps.assignedWorldSlot <= currentAnchorSlot + 1 && ps.biome == BiomeKind.City)
-                        batchBuffer.AddRange(ps.tree4Matrices);
+                        AddVisible(batchBuffer, ps.tree4Matrices, tree4Mesh, false);
                 }
                 RenderBatch(tree4Mesh, tree4Materials[0], 0, batchBuffer, EnvMainOnlyLayer);
                 RenderBatch(tree4Mesh, tree4Materials[1], 1, batchBuffer, EnvMainOnlyLayer);
@@ -511,11 +604,10 @@ namespace EndlessCarDriving.Environment
                 for (int p = 0; p < poolStates.Length; p++)
                 {
                     var ps = poolStates[p];
-                    if (ps.biome != BiomeKind.City) continue;
                     if (ps.assignedWorldSlot >= minNear && ps.assignedWorldSlot <= currentAnchorSlot)
-                        batchBuffer.AddRange(ps.cityTreeMatrices);
+                        AddVisible(batchBuffer, ps.cityTreeMatrices, cityDeciduousTreeMesh, true);
                     else if (ps.assignedWorldSlot > currentAnchorSlot && ps.assignedWorldSlot <= maxHero)
-                        batchAheadBuffer.AddRange(ps.cityTreeMatrices);
+                        AddVisible(batchAheadBuffer, ps.cityTreeMatrices, cityDeciduousTreeMesh, false);
                 }
                 RenderBatch(cityDeciduousTreeMesh, cityDeciduousTreeMaterials[0], 0, batchBuffer, 0);
                 RenderBatch(cityDeciduousTreeMesh, cityDeciduousTreeMaterials[1], 1, batchBuffer, 0);
@@ -535,11 +627,11 @@ namespace EndlessCarDriving.Environment
                     for (int p = 0; p < poolStates.Length; p++)
                     {
                         var ps = poolStates[p];
-                        if (ps.biome != BiomeKind.City && ps.biome != BiomeKind.Forest && ps.biome != BiomeKind.Mountain) continue;
+                        if (ps.biome == BiomeKind.Desert) continue;
                         if (ps.assignedWorldSlot >= minNear && ps.assignedWorldSlot <= currentAnchorSlot)
-                            batchBuffer.AddRange(ps.firMatrices[f]);
+                            AddVisible(batchBuffer, ps.firMatrices[f], firTreeMeshes[f], true);
                         else if (ps.assignedWorldSlot > currentAnchorSlot && ps.assignedWorldSlot <= maxHero)
-                            batchAheadBuffer.AddRange(ps.firMatrices[f]);
+                            AddVisible(batchAheadBuffer, ps.firMatrices[f], firTreeMeshes[f], false);
                     }
                     RenderBatch(firTreeMeshes[f], firTreeMaterials[0], 0, batchBuffer, 0);
                     RenderBatch(firTreeMeshes[f], firTreeMaterials[1], 1, batchBuffer, 0);
@@ -558,9 +650,8 @@ namespace EndlessCarDriving.Environment
                     for (int p = 0; p < poolStates.Length; p++)
                     {
                         var ps = poolStates[p];
-                        if (ps.assignedWorldSlot >= minNear && ps.assignedWorldSlot <= maxHero &&
-                            (ps.biome == BiomeKind.City || ps.biome == BiomeKind.Forest || ps.biome == BiomeKind.Mountain))
-                            batchBuffer.AddRange(ps.bushMatrices[b]);
+                        if (ps.assignedWorldSlot >= minNear && ps.assignedWorldSlot <= maxHero && ps.biome != BiomeKind.Desert)
+                            AddVisible(batchBuffer, ps.bushMatrices[b], bushMeshes[b], false);
                     }
                     RenderBatch(bushMeshes[b], firTreeMaterials[0], 0, batchBuffer, EnvMainOnlyLayer);
                     RenderBatch(bushMeshes[b], firTreeMaterials[1], 1, batchBuffer, EnvMainOnlyLayer);
@@ -578,9 +669,8 @@ namespace EndlessCarDriving.Environment
                     for (int p = 0; p < poolStates.Length; p++)
                     {
                         var ps = poolStates[p];
-                        if (ps.assignedWorldSlot >= minNear && ps.assignedWorldSlot <= maxHero &&
-                            (ps.biome == BiomeKind.Forest || ps.biome == BiomeKind.Mountain))
-                            batchBuffer.AddRange(ps.mtnBoulderMatrices[b]);
+                        if (ps.assignedWorldSlot >= minNear && ps.assignedWorldSlot <= maxHero && ps.biome != BiomeKind.Desert && ps.biome != BiomeKind.City)
+                            AddVisible(batchBuffer, ps.mtnBoulderMatrices[b], boulderMeshes[b], false);
                     }
                     RenderBatch(boulderMeshes[b], mountainTerrainMaterial, 0, batchBuffer, EnvMainOnlyLayer);
                 }
@@ -600,7 +690,7 @@ namespace EndlessCarDriving.Environment
                         {
                             var ps = poolStates[p];
                             if (ps.assignedWorldSlot >= minNear && ps.assignedWorldSlot <= maxHero && ps.biome == BiomeKind.Desert)
-                                batchBuffer.AddRange(ps.desBoulderMatrices[b]);
+                                AddVisible(batchBuffer, ps.desBoulderMatrices[b], boulderMeshes[b], false);
                         }
                         RenderBatch(boulderMeshes[b], desertTerrainMaterial, 0, batchBuffer, EnvMainOnlyLayer);
                     }
@@ -618,8 +708,8 @@ namespace EndlessCarDriving.Environment
                         {
                             var ps = poolStates[p];
                             if (ps.biome != BiomeKind.Desert) continue;
-                            if (ps.assignedWorldSlot <= currentAnchorSlot) batchBuffer.AddRange(ps.mesaMatrices[m]);
-                            else batchAheadBuffer.AddRange(ps.mesaMatrices[m]);
+                            if (ps.assignedWorldSlot <= currentAnchorSlot) AddVisible(batchBuffer, ps.mesaMatrices[m], mesaMeshes[m], true);
+                            else AddVisible(batchAheadBuffer, ps.mesaMatrices[m], mesaMeshes[m], false);
                         }
                         RenderBatch(mesaMeshes[m], desertTerrainMaterial, 0, batchBuffer, 0);
                         RenderBatch(mesaMeshes[m], desertTerrainMaterial, 0, batchAheadBuffer, EnvMainOnlyLayer);
@@ -634,8 +724,8 @@ namespace EndlessCarDriving.Environment
                     {
                         var ps = poolStates[p];
                         if (ps.biome != BiomeKind.Desert) continue;
-                        if (ps.assignedWorldSlot <= currentAnchorSlot) batchBuffer.AddRange(ps.archMatrices);
-                        else batchAheadBuffer.AddRange(ps.archMatrices);
+                        if (ps.assignedWorldSlot <= currentAnchorSlot) AddVisible(batchBuffer, ps.archMatrices, sandstoneArchMesh, true);
+                        else AddVisible(batchAheadBuffer, ps.archMatrices, sandstoneArchMesh, false);
                     }
                     RenderBatch(sandstoneArchMesh, desertTerrainMaterial, 0, batchBuffer, 0);
                     RenderBatch(sandstoneArchMesh, desertTerrainMaterial, 0, batchAheadBuffer, EnvMainOnlyLayer);
@@ -655,7 +745,7 @@ namespace EndlessCarDriving.Environment
                         {
                             var ps = poolStates[p];
                             if (ps.assignedWorldSlot >= minNear && ps.assignedWorldSlot <= maxHero && ps.biome == BiomeKind.Desert)
-                                batchBuffer.AddRange(ps.saguaroMatrices[s]);
+                                AddVisible(batchBuffer, ps.saguaroMatrices[s], saguaroMeshes[s], false);
                         }
                         RenderBatch(saguaroMeshes[s], desertFloraMaterial, 0, batchBuffer, EnvMainOnlyLayer);
                     }
@@ -668,9 +758,41 @@ namespace EndlessCarDriving.Environment
                     {
                         var ps = poolStates[p];
                         if (ps.assignedWorldSlot >= minNear && ps.assignedWorldSlot <= maxHero && ps.biome == BiomeKind.Desert)
-                            batchBuffer.AddRange(ps.agaveMatrices);
+                            AddVisible(batchBuffer, ps.agaveMatrices, agaveMesh, false);
                     }
                     RenderBatch(agaveMesh, desertFloraMaterial, 0, batchBuffer, EnvMainOnlyLayer);
+                }
+            }
+
+            // Coast, redwood and high desert props
+            for (int k = 0; scenicProps != null && k < scenicProps.Length; k++)
+            {
+                ScenicProp prop = scenicProps[k];
+                if (prop.mesh == null || prop.materials == null) continue;
+                // The light crowns take over where the full ones stop
+                int first = k == (int)ScenicKind.RedwoodCrownFar ? currentAnchorSlot + scenicProps[(int)ScenicKind.RedwoodCrown].slotsAhead + 1 : minNear;
+                // Palms change to their light version one by one, by distance
+                bool palm = k == (int)ScenicKind.Palm || k == (int)ScenicKind.PalmLeaning, palmFar = k == (int)ScenicKind.PalmFar || k == (int)ScenicKind.PalmLeaningFar;
+                int source = !palmFar ? k : k == (int)ScenicKind.PalmFar ? (int)ScenicKind.Palm : (int)ScenicKind.PalmLeaning;
+                batchBuffer.Clear();
+                batchAheadBuffer.Clear();
+                for (int p = 0; p < poolStates.Length; p++)
+                {
+                    var ps = poolStates[p];
+                    if (ps.assignedWorldSlot < first || ps.assignedWorldSlot > currentAnchorSlot + prop.slotsAhead) continue;
+                    bool ahead = ps.assignedWorldSlot > currentAnchorSlot;
+                    List<Matrix4x4> target = ahead ? batchAheadBuffer : batchBuffer, list = ps.scenicMatrices[source];
+                    if (!palm && !palmFar) { AddVisible(target, list, prop.mesh, !ahead); continue; }
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        bool close = mainView.active ? Mathf.Abs(list[i].m23 - mainView.origin.z) < PalmDetailDistance : !ahead;
+                        if (close == palm && IsVisible(list[i], prop.mesh, !ahead)) target.Add(list[i]);
+                    }
+                }
+                for (int sm = 0; sm < Mathf.Min(prop.mesh.subMeshCount, prop.materials.Length); sm++)
+                {
+                    RenderBatch(prop.mesh, prop.materials[sm], sm, batchBuffer, 0);
+                    RenderBatch(prop.mesh, prop.materials[sm], sm, batchAheadBuffer, EnvMainOnlyLayer);
                 }
             }
 
@@ -690,25 +812,156 @@ namespace EndlessCarDriving.Environment
             if (tunnelSegmentMesh != null && downloadedTunnelMaterials != null)
             {
                 int count = Mathf.Min(tunnelSegmentMesh.subMeshCount, downloadedTunnelMaterials.Length);
-                int maxTunnelSlot = currentAnchorSlot + 2;
+                // The last slot starts at least 120 m ahead, where the merged details are about two pixels in size
+                Mesh far = tunnelSegmentDistantMesh != null ? tunnelSegmentDistantMesh : tunnelSegmentMesh;
+                int farSlot = currentAnchorSlot + 2;
                 for (int sm = 0; sm < count; sm++)
-                    RenderLandmarkPool(tunnelSegmentMesh, downloadedTunnelMaterials[sm], sm, s => s.tunnelSegMatrices, minNear, currentAnchorSlot, maxTunnelSlot);
+                {
+                    RenderLandmarkPool(tunnelSegmentMesh, downloadedTunnelMaterials[sm], sm, s => s.tunnelSegMatrices, minNear, currentAnchorSlot, farSlot - 1);
+                    RenderLandmarkPool(far, downloadedTunnelMaterials[sm], sm, s => s.tunnelSegMatrices, int.MaxValue, farSlot - 1, farSlot);
+                }
             }
             if (tunnelFanMesh != null && tunnelFanMaterial != null)
             {
+                Mesh far = tunnelFanDistantMesh != null ? tunnelFanDistantMesh : tunnelFanMesh;
                 batchBuffer.Clear();
+                batchAheadBuffer.Clear();
                 for (int p = 0; p < poolStates.Length; p++)
                 {
                     var ps = poolStates[p];
-                    if (ps.tunnelFanMatrices.Count == 0) continue;
-                    if (ps.assignedWorldSlot == currentAnchorSlot)
-                        batchBuffer.AddRange(ps.tunnelFanMatrices);
-                    else if (ps.assignedWorldSlot == currentAnchorSlot + 1)
-                        batchBuffer.Add(ps.tunnelFanMatrices[0]); // First 60m tile of next chunk only (<= 3 banks = 180m ahead)
+                    // Fans up to the first 60 m tile of the next chunk (<= 3 banks = 180 m ahead)
+                    int banks = ps.assignedWorldSlot == currentAnchorSlot ? 2 : ps.assignedWorldSlot == currentAnchorSlot + 1 ? 1 : 0;
+                    for (int i = 0; i < Mathf.Min(banks, ps.tunnelFanMatrices.Count); i++)
+                    {
+                        Matrix4x4 m = ps.tunnelFanMatrices[i];
+                        if (!IsVisible(m, tunnelFanMesh, false)) continue;
+                        bool close = !mainView.active || m.m23 - mainView.origin.z < 90f;
+                        (close ? batchBuffer : batchAheadBuffer).Add(m);
+                    }
                 }
                 RenderBatch(tunnelFanMesh, tunnelFanMaterial, 0, batchBuffer, EnvMainOnlyLayer);
+                RenderBatch(far, tunnelFanMaterial, 0, batchAheadBuffer, EnvMainOnlyLayer);
             }
         }
+
+        // =====================================================================
+        // PER-INSTANCE CULLING
+        // =====================================================================
+        // RenderMeshInstanced only culls a whole batch, so everything behind the driver used to be drawn as well.
+        private struct CullView
+        {
+            public Vector3 origin, forward;
+            public Vector3 left, right, bottom, top; // inward normals
+            public float range;
+            public bool active;
+
+            public bool Contains(Vector3 centre, float radius)
+            {
+                Vector3 d = centre - origin;
+                float depth = Vector3.Dot(d, forward);
+                return depth > -radius && depth < range + radius && Vector3.Dot(d, left) > -radius && Vector3.Dot(d, right) > -radius
+                    && Vector3.Dot(d, bottom) > -radius && Vector3.Dot(d, top) > -radius;
+            }
+        }
+
+        private const float HeadTurnMargin = 7f; // degrees: the head moves on between this test and the frame reaching the display
+        private const float EyeOffsetMargin = 0.1f;
+
+        private readonly CullView[] mirrorViews = new CullView[3];
+        private readonly Dictionary<Mesh, Vector4> meshSpheres = new Dictionary<Mesh, Vector4>();
+        private CullView mainView;
+        private bool anyMirror;
+        private bool cullProps = true;
+        private Camera mainCamera;
+        private Vehicle.VehicleRearMirrorSystem mirrors;
+
+#if UNITY_EDITOR
+        // An open Scene view looks at the same instances. Without its own test, props behind the car blink there,
+        // because they are only submitted on the frames a mirror renders.
+        private readonly List<CullView> sceneViews = new List<CullView>();
+
+        private void RefreshSceneViews()
+        {
+            sceneViews.Clear();
+            foreach (object o in UnityEditor.SceneView.sceneViews)
+                if (o is UnityEditor.SceneView v && v.camera != null) sceneViews.Add(MakeView(v.camera, 15f, 100000f));
+        }
+#endif
+
+        private void RefreshCullViews()
+        {
+#if UNITY_EDITOR
+            RefreshSceneViews();
+#endif
+            if (mainCamera == null || !mainCamera.isActiveAndEnabled) mainCamera = Camera.main;
+            if (mirrors == null) mirrors = FindAnyObjectByType<Vehicle.VehicleRearMirrorSystem>();
+            mainView = MakeView(mainCamera, HeadTurnMargin, 100000f);
+            anyMirror = false;
+            for (int i = 0; i < mirrorViews.Length; i++)
+            {
+                Camera c = mirrors == null ? null : i == 0 ? mirrors.CenterMirrorCamera : i == 1 ? mirrors.LeftMirrorCamera : mirrors.RightMirrorCamera;
+                mirrorViews[i] = c != null && c.enabled ? MakeView(c, 2f, c.farClipPlane) : default;
+                anyMirror |= mirrorViews[i].active;
+            }
+        }
+
+        private static CullView MakeView(Camera c, float marginDegrees, float range)
+        {
+            if (c == null) return default;
+            Matrix4x4 p = c.projectionMatrix;
+            float l = (p.m02 - 1f) / p.m00, r = (p.m02 + 1f) / p.m00, b = (p.m12 - 1f) / p.m11, t = (p.m12 + 1f) / p.m11;
+            if (c.stereoEnabled)
+            {
+                for (int e = 0; e < 2; e++)
+                {
+                    p = c.GetStereoProjectionMatrix((Camera.StereoscopicEye)e);
+                    l = Mathf.Min(l, (p.m02 - 1f) / p.m00); r = Mathf.Max(r, (p.m02 + 1f) / p.m00);
+                    b = Mathf.Min(b, (p.m12 - 1f) / p.m11); t = Mathf.Max(t, (p.m12 + 1f) / p.m11);
+                }
+            }
+            float m = marginDegrees * Mathf.Deg2Rad;
+            float al = Mathf.Atan(l) - m, ar = Mathf.Atan(r) + m, ab = Mathf.Atan(b) - m, at = Mathf.Atan(t) + m;
+            Transform tr = c.transform;
+            Vector3 f = tr.forward, x = tr.right, y = tr.up;
+            return new CullView
+            {
+                active = true, range = range, forward = f, origin = tr.position,
+                left = x * Mathf.Cos(al) - f * Mathf.Sin(al), right = f * Mathf.Sin(ar) - x * Mathf.Cos(ar),
+                bottom = y * Mathf.Cos(ab) - f * Mathf.Sin(ab), top = f * Mathf.Sin(at) - y * Mathf.Cos(at)
+            };
+        }
+
+        private bool IsVisible(in Matrix4x4 m, Mesh mesh, bool inMirrors)
+        {
+            if (!cullProps || !mainView.active) return true;
+            if (!meshSpheres.TryGetValue(mesh, out Vector4 s))
+            {
+                Bounds bounds = mesh.bounds;
+                s = new Vector4(bounds.center.x, bounds.center.y, bounds.center.z, bounds.extents.magnitude);
+                meshSpheres[mesh] = s;
+            }
+            Vector3 centre = m.MultiplyPoint3x4(s);
+            float sx = m.m00 * m.m00 + m.m10 * m.m10 + m.m20 * m.m20, sy = m.m01 * m.m01 + m.m11 * m.m11 + m.m21 * m.m21, sz = m.m02 * m.m02 + m.m12 * m.m12 + m.m22 * m.m22;
+            float radius = s.w * Mathf.Sqrt(Mathf.Max(sx, Mathf.Max(sy, sz))) + EyeOffsetMargin;
+            if (mainView.Contains(centre, radius)) return true;
+#if UNITY_EDITOR
+            for (int i = 0; i < sceneViews.Count; i++)
+                if (sceneViews[i].Contains(centre, radius)) return true;
+#endif
+            if (!inMirrors || !anyMirror) return false;
+            for (int i = 0; i < mirrorViews.Length; i++)
+                if (mirrorViews[i].active && mirrorViews[i].Contains(centre, radius)) return true;
+            return false;
+        }
+
+        private void AddVisible(List<Matrix4x4> target, List<Matrix4x4> source, Mesh mesh, bool inMirrors)
+        {
+            if (mesh == null) return;
+            for (int i = 0; i < source.Count; i++)
+                if (IsVisible(source[i], mesh, inMirrors)) target.Add(source[i]);
+        }
+
+        private static Mesh PickMesh(Mesh[] meshes, int index) => meshes != null && index < meshes.Length ? meshes[index] : null;
 
         private void RenderLandmarkPool(Mesh mesh, Material mat, int submeshIndex, System.Func<ChunkPoolState, List<Matrix4x4>> selector, int minMirrorSlot, int maxMirrorSlot, int maxMainSlot)
         {
@@ -721,9 +974,9 @@ namespace EndlessCarDriving.Environment
                 var list = selector(ps);
                 if (list.Count == 0) continue;
                 if (ps.assignedWorldSlot >= minMirrorSlot && ps.assignedWorldSlot <= maxMirrorSlot)
-                    batchBuffer.AddRange(list);
+                    AddVisible(batchBuffer, list, mesh, true);
                 else if (ps.assignedWorldSlot > maxMirrorSlot && ps.assignedWorldSlot <= maxMainSlot)
-                    batchAheadBuffer.AddRange(list);
+                    AddVisible(batchAheadBuffer, list, mesh, false);
             }
             RenderBatch(mesh, mat, submeshIndex, batchBuffer, 0);
             RenderBatch(mesh, mat, submeshIndex, batchAheadBuffer, EnvMainOnlyLayer);
@@ -744,107 +997,141 @@ namespace EndlessCarDriving.Environment
         // =====================================================================
         // UNIQUE NON-REPEATING PER-SLOT PROP POPULATORS
         // =====================================================================
+        // City plan, in metres. Blocks are split by the side street at local z 55-65 and, on the left, by avenues at
+        // x 56-66 and 129-139. CityBlockBuilder paves the same plan. Every building fills one lot and faces the road.
+        private const float LotSpacing = 26f;
+        private const float LotDepth = 20.8f;
+        private static readonly float[] LotCentersZ = { 14.5f, 40.5f, 79.5f, 105.5f };
+        private static readonly float[] LeftRowFronts = { 26.5f, 68.5f, 99f, 142f };
+        private const float RightRowFront = 26.8f;
+        private const int BalconyFlats = 5; // floors are modelled, so this type is never stretched
+
+        private static readonly int[] FrontTypes = { 4, 6, 5, 1, 7, 2, 6, 5, 0, 4, 3 };
+        private static readonly int[] TowerTypes = { 0, 1, 2, 3, 7, 4, 3, 2 };
+
         private void PopulateCityProps(ChunkPoolState st, int worldSlot)
         {
             var rng = new System.Random(unchecked(worldSlot * 73856093 ^ 19349663));
             float slotStartZ = worldSlot * chunkLengthMeters;
-            int archCount = buildingArchetypes != null ? buildingArchetypes.Length : 8;
-            if (archCount <= 0) return;
+            int cycleSlot = WrapSlot(worldSlot);
+            const float ground = HorizonTerrainField.CityGroundY;
+            float R(float lo, float hi) => Mathf.Lerp(lo, hi, (float)rng.NextDouble());
 
-            // Left urban avenue skyline: 3 staggered rows of varied full-360 buildings
-            float[] leftRows = { -32f, -64f, -104f };
-            for (int r = 0; r < leftRows.Length; r++)
-            {
-                float zCursor = 6f + (float)rng.NextDouble() * 8f;
-                while (zCursor < 110f)
+            // Walking on by an odd step means neighbours along the road never share a type
+            int walk = worldSlot * 4;
+            for (int r = 0; r < LeftRowFronts.Length; r++)
+                for (int i = 0; i < LotCentersZ.Length; i++)
                 {
-                    int arch = rng.Next(0, archCount);
-                    float bx = leftRows[r] + (float)(rng.NextDouble() - 0.5) * 9.5f;
-                    float sx = Mathf.Lerp(0.84f, 1.24f, (float)rng.NextDouble());
-                    float sy = Mathf.Lerp(r == 0 ? 0.72f : 0.90f, r == 2 ? 1.58f : 1.28f, (float)rng.NextDouble());
-                    float sz = Mathf.Lerp(0.84f, 1.24f, (float)rng.NextDouble());
-                    float yaw = rng.Next(0, 4) * 90f;
-
-                    st.buildingMatrices[arch].Add(Matrix4x4.TRS(
-                        new Vector3(bx, -0.16f, slotStartZ + zCursor),
-                        Quaternion.Euler(0f, yaw, 0f),
-                        new Vector3(sx, sy, sz)));
-
-                    zCursor += Mathf.Lerp(27f, 38f, (float)rng.NextDouble());
+                    float x = -(LeftRowFronts[r] + LotDepth * 0.5f);
+                    bool underDeck = UnderFlyover(cycleSlot, x, LotCentersZ[i]);
+                    if (underDeck || r == 0 && rng.NextDouble() < 0.09)
+                    {
+                        if (r == 0) AddPocketPark(st, x, slotStartZ + LotCentersZ[i], underDeck ? 0.72f : 0.95f, rng);
+                        continue;
+                    }
+                    int[] types = r == 0 ? FrontTypes : TowerTypes;
+                    int type = types[(((walk + i) * 3 + r * 5) % types.Length + types.Length) % types.Length];
+                    float floors = r == 0 ? 0.50f + 0.25f * rng.Next(0, 3) : 0.75f + 0.25f * (r + rng.Next(0, 3));
+                    AddBuilding(st, type, x, ground, slotStartZ + LotCentersZ[i], floors, r > 0, rng);
                 }
-            }
 
-            // Right waterfront district: open ocean sightline bays mixed with mid-rise/tower clusters
-            bool hasHarborPlazaGap = (Mathf.Abs(worldSlot) % 3 == 1);
-            float rzCursor = 10f + (float)rng.NextDouble() * 10f;
-            while (rzCursor < 108f)
+            // Waterfront: one row of lower buildings, with open lots that keep the sea in view
+            for (int i = 0; i < LotCentersZ.Length; i++)
             {
-                if (hasHarborPlazaGap && rzCursor > 38f && rzCursor < 82f)
+                float x = RightRowFront + LotDepth * 0.5f;
+                bool underDeck = UnderFlyover(cycleSlot, x, LotCentersZ[i]);
+                if (underDeck || ((worldSlot * 4 + i) % 3 + 3) % 3 == 1)
                 {
-                    rzCursor += 22f;
+                    AddPocketPark(st, x, slotStartZ + LotCentersZ[i], underDeck ? 0.72f : 0.95f, rng);
                     continue;
                 }
-                int arch = rng.Next(0, archCount);
-                float bx = Mathf.Lerp(34f, 74f, (float)rng.NextDouble());
-                float sx = Mathf.Lerp(0.80f, 1.15f, (float)rng.NextDouble());
-                float sy = Mathf.Lerp(0.62f, 1.18f, (float)rng.NextDouble());
-                float sz = Mathf.Lerp(0.80f, 1.15f, (float)rng.NextDouble());
-                float yaw = rng.Next(0, 4) * 90f;
-
-                st.buildingMatrices[arch].Add(Matrix4x4.TRS(
-                    new Vector3(bx, -0.16f, slotStartZ + rzCursor),
-                    Quaternion.Euler(0f, yaw, 0f),
-                    new Vector3(sx, sy, sz)));
-
-                rzCursor += Mathf.Lerp(30f, 44f, (float)rng.NextDouble());
+                int type = FrontTypes[(((walk + i) * 3 + 4) % FrontTypes.Length + FrontTypes.Length) % FrontTypes.Length];
+                AddBuilding(st, type, x, ground, slotStartZ + LotCentersZ[i], 0.50f + 0.25f * rng.Next(0, 3), false, rng);
             }
 
-            // Roadside Downloaded Trees (Folder 1, Folder 3, Folder 4, Folder 5) & Evergreen Bushes — NO Palm Trees!
-            for (int t = 0; t < 11; t++)
+            // Footpath furniture on both sides, promenade by the water
+            int variant = worldSlot & 1;
+            st.streetPropMatrices[variant].Add(Matrix4x4.Translate(new Vector3(0f, 0f, slotStartZ)));
+            st.streetPropMatrices[1 - variant].Add(Matrix4x4.TRS(new Vector3(0f, 0f, slotStartZ + chunkLengthMeters), Quaternion.Euler(0f, 180f, 0f), Vector3.one));
+            st.promenadeMatrices.Add(Matrix4x4.Translate(new Vector3(0f, 0f, slotStartZ)));
+
+            // Street trees in the verge, clear of the lamps on both sides of them and of the side street
+            for (int side = -1; side <= 1; side += 2)
             {
-                float tz = 5f + t * 10.4f + (float)(rng.NextDouble() - 0.5) * 3.0f;
-                float lx = -16.8f - (float)rng.NextDouble() * 7.5f;
-                float lYaw = (float)rng.NextDouble() * 360f;
-                float lScale = Mathf.Lerp(0.85f, 1.24f, (float)rng.NextDouble());
-
-                if (t == 4)
-                    st.tree4Matrices.Add(Matrix4x4.TRS(new Vector3(lx, 0.35f, slotStartZ + tz), Quaternion.Euler(0f, lYaw, 0f), Vector3.one * lScale));
-                else if (t % 3 == 0)
-                    st.cityTreeMatrices.Add(Matrix4x4.TRS(new Vector3(lx, 0.35f, slotStartZ + tz), Quaternion.Euler(0f, lYaw, 0f), Vector3.one * lScale));
-                else if (t % 3 == 1)
-                    st.tree1Matrices[t % 2].Add(Matrix4x4.TRS(new Vector3(lx, 0.35f, slotStartZ + tz), Quaternion.Euler(0f, lYaw, 0f), Vector3.one * lScale));
-                else
-                    st.firMatrices[t % 3].Add(Matrix4x4.TRS(new Vector3(lx, 0.35f, slotStartZ + tz), Quaternion.Euler(0f, lYaw, 0f), Vector3.one * lScale));
-
-                if (t % 2 == 0)
+                for (int t = 0; t < VergeTreeZ.Length; t++)
                 {
-                    float rx = 15.8f + (float)rng.NextDouble() * 4.5f;
-                    float rYaw = (float)rng.NextDouble() * 360f;
-                    float rScale = Mathf.Lerp(0.85f, 1.20f, (float)rng.NextDouble());
-                    if (t % 4 == 0)
-                        st.tree1Matrices[(t / 2) % 2].Add(Matrix4x4.TRS(new Vector3(rx, 0.25f, slotStartZ + tz + 2.5f), Quaternion.Euler(0f, rYaw, 0f), Vector3.one * rScale));
-                    else
-                        st.cityTreeMatrices.Add(Matrix4x4.TRS(new Vector3(rx, 0.25f, slotStartZ + tz + 2.5f), Quaternion.Euler(0f, rYaw, 0f), Vector3.one * rScale));
+                    float a = R(15.4f, 16.0f);
+                    AddTree(st, (t + worldSlot + side) & 1, side * a, HorizonTerrainField.CityVergeHeight(a), slotStartZ + VergeTreeZ[t] + R(-0.8f, 0.8f), R(0.80f, 1.0f), rng);
                 }
+                foreach (float z in HedgeZ)
+                    for (int s = 0; s < 3; s++)
+                    {
+                        float a = R(16.0f, 16.7f);
+                        AddBush(st, s & 1, side * a, HorizonTerrainField.CityVergeHeight(a) - 0.08f, slotStartZ + z + s * 1.15f, R(0.62f, 0.85f), rng);
+                    }
+                foreach (float z in PlanterZ)
+                    for (int k = -1; k <= 1; k += 2)
+                        AddBush(st, k < 0 ? 0 : 1, side * 19.4f, ground + 0.55f, slotStartZ + z + k * 0.55f, R(0.34f, 0.42f), rng);
             }
-
-            for (int s = 0; s < 10; s++)
-            {
-                float sz = 6f + s * 11.2f + (float)(rng.NextDouble() - 0.5) * 2.5f;
-                bool left = (s % 2 == 0);
-                float sx = left ? (-15.0f - (float)rng.NextDouble() * 4.2f) : (14.8f + (float)rng.NextDouble() * 3.8f);
-                st.bushMatrices[s % 2].Add(Matrix4x4.TRS(
-                    new Vector3(sx, 0.22f, slotStartZ + sz),
-                    Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f),
-                    Vector3.one * Mathf.Lerp(0.80f, 1.35f, (float)rng.NextDouble())));
-            }
+            foreach (float z in PromenadeTreeZ)
+                AddTree(st, 1, 57f + R(-1f, 1f), ground, slotStartZ + z, R(0.85f, 1.05f), rng);
+            foreach (float z in PromenadePlanterZ)
+                for (int k = -1; k <= 1; k += 2)
+                    AddBush(st, k < 0 ? 0 : 1, 66.5f, ground + 0.55f, slotStartZ + z + k * 0.55f, R(0.34f, 0.42f), rng);
         }
 
+        private static readonly float[] VergeTreeZ = { 3.5f, 15f, 25f, 40f, 80f, 95f, 105f };
+        private static readonly float[] HedgeZ = { 8f, 32f, 86f };
+        private static readonly float[] PlanterZ = { 25f, 45f, 75f, 95f }; // planters in CityBlockBuilder.BuildStreetProps
+        private static readonly float[] PromenadeTreeZ = { 12f, 36f, 84f, 108f };
+        private static readonly float[] PromenadePlanterZ = { 30f, 60f, 90f };
+
+        private void AddBuilding(ChunkPoolState st, int type, float x, float ground, float z, float floors, bool backRow, System.Random rng)
+        {
+            if (type == BalconyFlats) floors = 1f;
+            float size = Mathf.Lerp(0.95f, 1.05f, (float)rng.NextDouble());
+            Quaternion rot = Quaternion.Euler(0f, rng.Next(0, 2) == 0 ? 90f : 270f, 0f);
+            (backRow ? st.backBuildingMatrices : st.buildingMatrices)[type].Add(
+                Matrix4x4.TRS(new Vector3(x, ground, z), rot, new Vector3(size, floors, size)));
+        }
+
+        private static void AddTree(ChunkPoolState st, int kind, float x, float y, float z, float scale, System.Random rng)
+        {
+            var m = Matrix4x4.TRS(new Vector3(x, y - 0.05f, z), Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f), Vector3.one * scale);
+            if (kind == 0) st.cityTreeMatrices.Add(m);
+            else st.tree1Matrices[rng.Next(0, 2)].Add(m);
+        }
+
+        private static void AddBush(ChunkPoolState st, int kind, float x, float y, float z, float scale, System.Random rng) =>
+            st.bushMatrices[kind].Add(Matrix4x4.TRS(new Vector3(x, y, z), Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f), Vector3.one * scale));
+
+        // Open lot with a few trees. Under the flyover they are kept short enough to clear the deck.
+        private static void AddPocketPark(ChunkPoolState st, float x, float z, float size, System.Random rng)
+        {
+            for (int i = 0; i < 4; i++)
+                AddTree(st, i == 0 ? 0 : 1, x + (i < 2 ? -5f : 5f), HorizonTerrainField.CityGroundY, z + ((i & 1) == 0 ? -6f : 6f), size * Mathf.Lerp(0.9f, 1.12f, (float)rng.NextDouble()), rng);
+        }
+
+        // The interchange deck in HorizonLandmarkBuilder.BuildFlyoverInterchangeMesh sweeps over some lots
+        private static bool UnderFlyover(int cycleSlot, float x, float localZ)
+        {
+            if (cycleSlot != 3 && cycleSlot != 11) return false;
+            if (cycleSlot == 11) { x = -x; localZ = 120f - localZ; }
+            const float reachX = LotDepth * 0.5f + 5f, reachZ = LotSpacing * 0.5f + 6.5f;
+            for (int i = 0; i <= 40; i++)
+            {
+                float t = i / 40f;
+                float sx = Mathf.Lerp(-82f, 82f, t);
+                float sz = 54f + Mathf.Sin(t * Mathf.PI * 1.1f - 0.35f) * 26f + (t - 0.5f) * 28f;
+                if (Mathf.Abs(sx - x) < reachX && Mathf.Abs(sz - localZ) < reachZ) return true;
+            }
+            return false;
+        }
         private void PopulateForestProps(ChunkPoolState st, int worldSlot)
         {
             var rng = new System.Random(unchecked(worldSlot * 53129 ^ 88411));
             float slotStartZ = worldSlot * chunkLengthMeters;
-            float cyclePos = ((worldSlot % cycleSlotCount) + cycleSlotCount) % cycleSlotCount;
+            float cyclePos = WrapSlot(worldSlot);
 
             // Towering Redwood/Fir Corridor lining BOTH sides of the highway (14..23m tall!)
             for (int i = 0; i < 30; i++)
@@ -915,7 +1202,7 @@ namespace EndlessCarDriving.Environment
         {
             var rng = new System.Random(unchecked(worldSlot * 48611 ^ 9721));
             float slotStartZ = worldSlot * chunkLengthMeters;
-            float cyclePos = ((worldSlot % cycleSlotCount) + cycleSlotCount) % cycleSlotCount;
+            float cyclePos = WrapSlot(worldSlot);
             // Inside the middle enclosed tunnel slot (30), outer terrain props sit behind solid concrete walls
             if (isTunnelSpan && cyclePos >= 29.8f && cyclePos <= 30.2f) return;
             float minClearX = isTunnelSpan ? 20.5f : 15.8f;
@@ -990,7 +1277,7 @@ namespace EndlessCarDriving.Environment
         {
             var rng = new System.Random(unchecked(worldSlot * 91457 ^ 31337));
             float slotStartZ = worldSlot * chunkLengthMeters;
-            float cyclePos = ((worldSlot % cycleSlotCount) + cycleSlotCount) % cycleSlotCount;
+            float cyclePos = WrapSlot(worldSlot);
 
             // Hero Monument-Valley Mesas & Buttes (non-repeating per slot)
             int mesaCount = (cyclePos <= 37.5f || cyclePos >= 48.5f) ? 1 : 3;
@@ -1048,8 +1335,17 @@ namespace EndlessCarDriving.Environment
                     new Vector3(s * 1.25f, s * 0.72f, s)));
             }
 
+            // The last part is high desert: Joshua trees take over from most of the saguaros
+            bool highDesert = cyclePos >= FirstJoshuaSlot;
+            for (int j = 0; highDesert && j < 15; j++)
+            {
+                float localZ = Mathf.Lerp(3f, 117f, (j + (float)rng.NextDouble()) / 15f);
+                float absX = Mathf.Lerp(16.5f, 72f, Mathf.Pow((float)rng.NextDouble(), 1.4f));
+                AddScenic(st, ScenicKind.JoshuaTree, (j & 1) == 0 ? -absX : absX, slotStartZ + localZ, Mathf.Lerp(0.85f, 1.45f, (float)rng.NextDouble()), 0.1f, rng);
+            }
+
             // Saguaro Cacti
-            for (int c = 0; c < 20; c++)
+            for (int c = 0; c < (highDesert ? 6 : 20); c++)
             {
                 bool left = (c % 2 == 0);
                 float localZ = Mathf.Lerp(4f, 116f, (float)rng.NextDouble());
@@ -1089,6 +1385,134 @@ namespace EndlessCarDriving.Environment
                     new Vector3(x, gy - 0.05f, worldZ),
                     Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f),
                     Vector3.one * scale));
+            }
+        }
+
+        // Beach and palms on the right, dry hills with scattered trees on the left
+        private void PopulateCoastProps(ChunkPoolState st, int worldSlot)
+        {
+            var rng = new System.Random(unchecked(worldSlot * 67867 ^ 52361));
+            float slotStartZ = worldSlot * chunkLengthMeters;
+            int cycleSlot = WrapSlot(worldSlot);
+            float R(float lo, float hi) => Mathf.Lerp(lo, hi, (float)rng.NextDouble());
+
+            for (int i = 0; i < 9; i++)
+                AddPalm(st, i % 3 == 2 ? R(24f, 40f) : R(16.2f, 19f), slotStartZ + (i + R(0.15f, 0.85f)) * 13.3f, rng);
+            for (int i = 0; i < 5; i++)
+                AddPalm(st, -R(21.5f, 34f), slotStartZ + (i + R(0.1f, 0.9f)) * 24f, rng);
+
+            for (int i = 0; i < 9; i++)
+            {
+                float x = -R(26f, 95f), z = slotStartZ + (i + R(0f, 1f)) * 13.3f;
+                AddTree(st, i % 3 == 0 ? 0 : 1, x, HorizonTerrainField.SampleHeight(x, z) - 0.2f, z, R(0.7f, 1.15f), rng);
+            }
+            for (int i = 0; i < 16; i++)
+            {
+                float x = (i & 1) == 0 ? -R(14.8f, 40f) : R(14.6f, 20f), z = slotStartZ + R(2f, 118f);
+                AddBush(st, (i >> 1) & 1, x, HorizonTerrainField.SampleHeight(x, z) - 0.1f, z, R(0.5f, 1.0f), rng);
+            }
+            for (int i = 0; i < 5; i++)
+            {
+                // Rocks on the hill side and a few at the water's edge
+                float x = i < 3 ? -R(17f, 46f) : R(52f, 66f), z = slotStartZ + R(4f, 116f), s = R(1.0f, 2.6f);
+                st.mtnBoulderMatrices[i & 3].Add(Matrix4x4.TRS(new Vector3(x, HorizonTerrainField.SampleHeight(x, z) - s * 0.2f, z), Quaternion.Euler(0f, R(0f, 360f), 0f), new Vector3(s * 1.2f, s * 0.75f, s)));
+            }
+
+            if (cycleSlot == FerrisWheelSlot)
+                st.scenicMatrices[(int)ScenicKind.FerrisWheel].Add(Matrix4x4.Translate(new Vector3(74f, 0.4f, slotStartZ + 60f)));
+        }
+
+        // Giant trunks close to the road, ferns between them, log piles on the verge
+        private void PopulateRedwoodProps(ChunkPoolState st, int worldSlot)
+        {
+            var rng = new System.Random(unchecked(worldSlot * 39119 ^ 71933));
+            float slotStartZ = worldSlot * chunkLengthMeters;
+            float cyclePos = WrapSlot(worldSlot);
+            float R(float lo, float hi) => Mathf.Lerp(lo, hi, (float)rng.NextDouble());
+
+            float pileZ = (worldSlot & 1) == 0 ? R(30f, 90f) : -1000f;
+            float pileSide = (worldSlot & 2) == 0 ? 1f : -1f;
+            if (pileZ > 0f)
+            {
+                float x = pileSide * 20.2f, z = slotStartZ + pileZ;
+                // The pile lies on the slope of the ground
+                float xLo = HorizonTerrainField.SampleHeight(x - 2.4f, z), xHi = HorizonTerrainField.SampleHeight(x + 2.4f, z), zLo = HorizonTerrainField.SampleHeight(x, z - 4.5f), zHi = HorizonTerrainField.SampleHeight(x, z + 4.5f);
+                float y = Mathf.Min(HorizonTerrainField.SampleHeight(x, z), (xLo + xHi + zLo + zHi) * 0.25f);
+                Quaternion lie = Quaternion.FromToRotation(Vector3.up, new Vector3((xLo - xHi) / 4.8f, 1f, (zLo - zHi) / 9f));
+                st.scenicMatrices[(int)ScenicKind.LogPile].Add(Matrix4x4.TRS(new Vector3(x, y - 0.05f, z), lie * Quaternion.Euler(0f, R(-3f, 3f), 0f), Vector3.one));
+            }
+
+            const int trunks = 24;
+            for (int i = 0; i < trunks; i++)
+            {
+                float side = (i & 1) == 0 ? -1f : 1f;
+                float localZ = (i + R(0.1f, 0.9f)) * 120f / trunks;
+                float x = side * (i % 4 < 2 ? R(17.2f, 23f) : R(26f, 58f)), z = slotStartZ + localZ;
+                float turn = R(0f, 360f), size = R(0.8f, 1.2f), crownTurn = R(0f, 360f), pick = R(0f, 1f);
+                if (pick > EvalBiomeWorldEnvelope(cyclePos, localZ, 62f, 73f) + 0.15f) continue;
+                if (side == pileSide && Mathf.Abs(x) < 26f && Mathf.Abs(localZ - pileZ) < 9f) continue;
+
+                float y = HorizonTerrainField.SampleHeight(x, z);
+                if (y < -0.5f) continue;
+                Vector3 root = new Vector3(x, y - 0.2f, z), crown = root + Vector3.up * 12.5f * size;
+                st.scenicMatrices[(int)ScenicKind.RedwoodTrunk].Add(Matrix4x4.TRS(root, Quaternion.Euler(0f, turn, 0f), Vector3.one * size));
+                Quaternion crownRot = Quaternion.Euler(0f, crownTurn, 0f);
+                Matrix4x4 lightCrown = Matrix4x4.TRS(crown, crownRot, new Vector3(2.1f, 2.8f, 2.1f) * size);
+                if (Mathf.Abs(x) < 25f)
+                {
+                    st.scenicMatrices[(int)ScenicKind.RedwoodCrown].Add(Matrix4x4.TRS(crown, crownRot, new Vector3(2.1f, 2.7f, 2.1f) * size));
+                    st.scenicMatrices[(int)ScenicKind.RedwoodCrownFar].Add(lightCrown);
+                }
+                else st.tree1Matrices[0].Add(lightCrown); // the back row always has the light crown
+            }
+
+            for (int i = 0; i < 16; i++)
+            {
+                float x = ((i & 1) == 0 ? -1f : 1f) * (i % 4 < 2 ? R(19f, 36f) : R(36f, 74f)), z = slotStartZ + (i + R(0f, 1f)) * 7.5f;
+                AddTree(st, 1, x, HorizonTerrainField.SampleHeight(x, z) - 0.2f, z, R(0.9f, 1.6f), rng);
+            }
+            for (int i = 0; i < 20; i++)
+            {
+                float x = ((i & 1) == 0 ? -1f : 1f) * R(14.6f, 30f), z = slotStartZ + R(2f, 118f);
+                AddBush(st, (i >> 1) & 1, x, HorizonTerrainField.SampleHeight(x, z) - 0.1f, z, R(0.55f, 1.1f), rng);
+            }
+        }
+
+        // A coconut palm, tall or leaning. The leaning one bends towards -x in its mesh and never over the road.
+        private static void AddPalm(ChunkPoolState st, float x, float z, System.Random rng)
+        {
+            float y = HorizonTerrainField.SampleHeight(x, z);
+            if (y < -0.5f) return;
+            float R(float lo, float hi) => Mathf.Lerp(lo, hi, (float)rng.NextDouble());
+            bool leaning = rng.NextDouble() < 0.4;
+            float size = leaning ? R(1.55f, 1.95f) : R(1.15f, 1.6f), stretch = R(0.95f, 1.12f);
+            float turn = leaning ? (x > 0f ? 180f : 0f) + R(-75f, 75f) : R(0f, 360f);
+            st.scenicMatrices[(int)(leaning ? ScenicKind.PalmLeaning : ScenicKind.Palm)].Add(Matrix4x4.TRS(new Vector3(x, y - 0.15f, z),
+                Quaternion.Euler(R(-3f, 3f), turn, R(-3f, 3f)), new Vector3(size, size * stretch, size)));
+        }
+
+        private void AddScenic(ChunkPoolState st, ScenicKind kind, float x, float z, float scale, float sink, System.Random rng)
+        {
+            float y = HorizonTerrainField.SampleHeight(x, z);
+            if (y < -0.5f) return;
+            st.scenicMatrices[(int)kind].Add(Matrix4x4.TRS(new Vector3(x, y - sink, z),
+                Quaternion.Euler(((float)rng.NextDouble() - 0.5f) * 5f, (float)rng.NextDouble() * 360f, ((float)rng.NextDouble() - 0.5f) * 5f), Vector3.one * scale));
+        }
+
+        // One line of wooden poles on the left. The wires belong to the pole mesh and run to the next pole, so the
+        // matrix is sheared to follow the ground. The line ends with one pole turned around.
+        private void PlaceUtilityPoles(ChunkPoolState st, int cycleSlot, float slotStartZ)
+        {
+            const float x = -18.6f;
+            if (cycleSlot < FirstPoleSlot || cycleSlot > EndPoleSlot) return;
+            bool last = cycleSlot == EndPoleSlot;
+            for (int i = 0; i < (last ? 1 : 3); i++)
+            {
+                float z = slotStartZ + i * PoleSpacing, dir = last ? -1f : 1f;
+                float y = HorizonTerrainField.SampleHeight(x, z);
+                Matrix4x4 m = Matrix4x4.TRS(new Vector3(x, y, z), Quaternion.Euler(0f, last ? 180f : 0f, 0f), Vector3.one);
+                m.m12 = (HorizonTerrainField.SampleHeight(x, z + dir * PoleSpacing) - y) / PoleSpacing;
+                st.scenicMatrices[(int)ScenicKind.UtilityPole].Add(m);
             }
         }
 

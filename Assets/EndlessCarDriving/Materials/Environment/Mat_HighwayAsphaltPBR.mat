@@ -24,29 +24,40 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _BaseMap:
-        m_Texture: {fileID: 2800000, guid: 698a744e1aed207478c76684a4e7a350, type: 3}
+        m_Texture: {fileID: 2800000, guid: 6056ebe28a82e674888d265b103d9693, type: 3}
         m_Scale: {x: 5, y: 1}
         m_Offset: {x: 0, y: 0}
     - _BumpMap:
-        m_Texture: {fileID: 2800000, guid: 895e5dc8cee548042bf33e65187ece7c, type: 3}
+        m_Texture: {fileID: 2800000, guid: fe7af2723a82a104188e9ef6a86af289, type: 3}
         m_Scale: {x: 5, y: 5}
         m_Offset: {x: 0, y: 0}
     - _DetailBumpMap:
         m_Texture: {fileID: 2800000, guid: 84ae4c3044dd05e49b11bde05ef440e6, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _DetailMap:
+        m_Texture: {fileID: 2800000, guid: 344a4ab580d210548ab36da3985865fe, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
+    - _MarksMap:
+        m_Texture: {fileID: 2800000, guid: 9586d2ee29aa2634ca9c8753212798af, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _BumpScale: 0.85
+    - _BumpScale: 0.55
     - _CatEyeIntensity: 1.35
-    - _DetailBumpScale: 1.45
-    - _DetailTiling: 0.42
+    - _DetailBumpScale: 0.9
+    - _DetailTiling: 1.25
+    - _DetailTone: 0.55
+    - _MarkStrength: 1
     - _MicroScale: 1.65
     - _Smoothness: 0.3
     - _WetNightSmoothness: 0.24
     m_Colors:
-    - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
+    - _BaseColor: {r: 0.9, g: 0.915, b: 0.93, a: 1}
     - _CatEyeColor: {r: 1, g: 0.92, b: 0.72, a: 1}
+    - _DirtColor: {r: 0.2, g: 0.175, b: 0.14, a: 1}
     - _ReflectTint: {r: 0.54999995, g: 0.72, b: 0.95, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

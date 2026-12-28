@@ -16,7 +16,6 @@ namespace EndlessCarDriving.Vehicle
     public sealed class CockpitDigitalNavController : MonoBehaviour
     {
         private const float ChunkLengthMeters = 120f;
-        private const int CycleSlotCount = 52;
         private const int MaxShaderTraffic = 12;
 
         [Header("Scene Telemetry References")]
@@ -221,7 +220,9 @@ namespace EndlessCarDriving.Vehicle
                 {
                     case HorizonProceduralBiomeRuntime.BiomeKind.Forest:   zoneName = "FOREST HWY"; break;
                     case HorizonProceduralBiomeRuntime.BiomeKind.Mountain: zoneName = "ALPINE PASS"; break;
-                    case HorizonProceduralBiomeRuntime.BiomeKind.Desert:   zoneName = "DESERT CANYON"; break;
+                    case HorizonProceduralBiomeRuntime.BiomeKind.Desert:   zoneName = c >= 44 ? "HIGH DESERT" : "DESERT CANYON"; break;
+                    case HorizonProceduralBiomeRuntime.BiomeKind.Coast:    zoneName = "PALM COAST"; break;
+                    case HorizonProceduralBiomeRuntime.BiomeKind.Redwood:  zoneName = "REDWOOD HWY"; break;
                     default:                                             zoneName = "CITY EXPRESS"; break;
                 }
             }
@@ -265,6 +266,8 @@ namespace EndlessCarDriving.Vehicle
                         HorizonProceduralBiomeRuntime.BiomeKind.Forest   => "FOREST",
                         HorizonProceduralBiomeRuntime.BiomeKind.Mountain => "MOUNTAIN",
                         HorizonProceduralBiomeRuntime.BiomeKind.Desert   => "DESERT",
+                        HorizonProceduralBiomeRuntime.BiomeKind.Coast    => "COAST",
+                        HorizonProceduralBiomeRuntime.BiomeKind.Redwood  => "REDWOOD",
                         _                                                => "CITY"
                     };
                     nextName = $"{bLbl} {foundBucket}m";
@@ -273,17 +276,8 @@ namespace EndlessCarDriving.Vehicle
             }
         }
 
-        private static int WrapCycle(int slot)
-        {
-            return ((slot % CycleSlotCount) + CycleSlotCount) % CycleSlotCount;
-        }
+        private static int WrapCycle(int slot) => HorizonProceduralBiomeRuntime.WrapSlot(slot);
 
-        private static HorizonProceduralBiomeRuntime.BiomeKind GetBiomeForCycle(int cycle)
-        {
-            if (cycle >= 14 && cycle <= 23) return HorizonProceduralBiomeRuntime.BiomeKind.Forest;
-            if (cycle >= 24 && cycle <= 36) return HorizonProceduralBiomeRuntime.BiomeKind.Mountain;
-            if (cycle >= 37 && cycle <= 49) return HorizonProceduralBiomeRuntime.BiomeKind.Desert;
-            return HorizonProceduralBiomeRuntime.BiomeKind.City;
-        }
+        private static HorizonProceduralBiomeRuntime.BiomeKind GetBiomeForCycle(int cycle) => HorizonProceduralBiomeRuntime.BiomeForCycle(cycle);
     }
 }

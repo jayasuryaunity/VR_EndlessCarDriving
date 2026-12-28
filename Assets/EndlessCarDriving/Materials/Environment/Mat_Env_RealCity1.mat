@@ -39,6 +39,10 @@ Material:
         m_Texture: {fileID: 2800000, guid: e8a9fd3b8a8a6e9409c728ea9908d916, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
+    - _SignAtlas:
+        m_Texture: {fileID: 2800000, guid: a70c8e355df1fd044887a82b5d8484f6, type: 3}
+        m_Scale: {x: 1, y: 1}
+        m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
     - _BumpScale: 1.35

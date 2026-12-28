@@ -102,7 +102,16 @@ Shader "EndlessCarDriving/URP_CoastalOcean"
                 float3 L = normalize(mainLight.direction);
                 float3 H = normalize(L + V);
 
-                float shoreDist = abs(wp.x) - _SeawallEdgeX;
+                // The quay only exists in city slots 74..6 and 10..13 of the 76-slot loop; elsewhere this is open water
+                float slot = frac(wp.y / 9120.0) * 76.0;
+                float3 past = max(0.0, max(float3(-2.0, 10.0, 74.0) - slot, slot - float3(7.0, 14.0, 83.0)));
+                float alongShore = min(past.x, min(past.y, past.z)) * 120.0;
+                float shoreDist = length(float2(max(0.0, abs(wp.x) - _SeawallEdgeX), alongShore));
+                // Beach of the palm coast (slots 50..61): the sand goes under at x = 62
+                float offBeach = wp.x - 62.0;
+                float beach = smoothstep(50.7, 52.0, slot) * (1.0 - smoothstep(60.0, 61.3, slot)) * step(-8.0, offBeach);
+                shoreDist = lerp(shoreDist, max(0.0, offBeach), beach);
+
                 float depthBlend = smoothstep(1.5, 90.0, max(0.0, shoreDist));
                 half3 waterBase = lerp(_ShallowColor.rgb, _DeepColor.rgb, (half)depthBlend);
 
@@ -119,6 +128,15 @@ Shader "EndlessCarDriving/URP_CoastalOcean"
                 float surfRipple = sin(shoreDist * 1.4 - _Time.y * 2.2 + foamNoise * 4.5);
                 float shoreMask = 1.0 - smoothstep(0.3, 4.4, max(0.0, shoreDist));
                 float foam = smoothstep(0.42, 0.85, surfRipple * 0.52 + foamNoise * 0.65) * shoreMask * 0.78;
+                if (beach > 0.0 && offBeach < 60.0)
+                {
+                    // Long breakers rolling in, uneven along the shore, and a white edge where they run out
+                    float bend = sin(wp.y * 0.031) * 1.3 + sin(wp.y * 0.0117 + 1.7) * 2.1;
+                    float roll = sin(offBeach * 0.36 + _Time.y * 0.75 + bend + foamNoise * 1.6);
+                    float breaker = smoothstep(0.62, 0.98, roll) * (1.0 - smoothstep(14.0, 52.0, offBeach)) * (0.45 + foamNoise * 0.6);
+                    float edge = 1.0 - smoothstep(0.6, 3.6 + bend * 0.5, offBeach + foamNoise * 1.5);
+                    foam = max(foam, saturate(max(breaker, edge * 0.85)) * beach);
+                }
                 litWater = lerp(litWater, _FoamColor.rgb * (0.58h + (half3)mainLight.color * 0.38h), (half)foam);
 
                 litWater = MixFog(litWater, IN.fogFactor);

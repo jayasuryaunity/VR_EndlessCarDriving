@@ -14,7 +14,7 @@ namespace EndlessCarDriving.Environment
     {
         private const float TileLength = 960f;
         private const int TileCount = 5;
-        private const int Rows = 41;
+        private const int Rows = 65;
         private const float KeepBehind = 700f;
 
         private static readonly int DistantTerrainId = Shader.PropertyToID("_DistantTerrain");
@@ -100,15 +100,15 @@ namespace EndlessCarDriving.Environment
             return m;
         }
 
-        // Coarse under the roadside chunks (0..285 m), then 20 m cells widening with distance
+        // Coarse under the roadside chunks (0..285 m), then 12 m cells widening with distance
         private static NativeArray<float> BuildColumns()
         {
             var list = new List<float> { -13f, 0f, 13f, 40f, 80f, 130f, 180f, 230f, 262f, 285f };
-            float x = 285f, step = 20f;
+            float x = 285f, step = 12f;
             while (x < 2600f)
             {
                 x += step;
-                step *= 1.045f;
+                step *= 1.025f;
                 list.Add(x);
             }
             list.Add(x + step);

@@ -558,7 +558,8 @@ namespace EndlessCarDriving.Core
 
             QualitySettings.vSyncCount = 0;
             QualitySettings.antiAliasing = msaa;
-            QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;
+            // Road, ground and facade textures ask for anisotropy themselves; forcing it on everything is only for PC GPUs
+            QualitySettings.anisotropicFiltering = standaloneQuest ? AnisotropicFiltering.Enable : AnisotropicFiltering.ForceEnable;
             Application.targetFrameRate = (int)maxRefresh;
             Time.fixedDeltaTime = 1f / 72f;
             Time.maximumDeltaTime = 0.1f;
@@ -588,14 +589,19 @@ namespace EndlessCarDriving.Core
                         uac.renderPostProcessing = true;
                         uac.antialiasing = UnityEngine.Rendering.Universal.AntialiasingMode.None;
                     }
+                    if (camName == "CenterEyeAnchor") VRPerformanceGovernor.Attach(cam);
                 }
             }
 
             try
             {
-                // Low foveation preserves crisp cockpit gauges/steering & overhead without top/bottom pixelation
-                OVRManager.foveatedRenderingLevel = OVRManager.FoveatedRenderingLevel.Low;
-                OVRManager.useDynamicFoveatedRendering = false;
+                // The Meta foveation call has no effect while URP draws to an intermediate texture, so on the headset
+                // VRPerformanceGovernor drives foveation through the XR display instead.
+                if (!standaloneQuest)
+                {
+                    OVRManager.foveatedRenderingLevel = OVRManager.FoveatedRenderingLevel.Low;
+                    OVRManager.useDynamicFoveatedRendering = false;
+                }
                 if (OVRManager.isHmdPresent)
                 {
                     OVRManager.suggestedCpuPerfLevel = OVRManager.ProcessorPerformanceLevel.SustainedHigh;

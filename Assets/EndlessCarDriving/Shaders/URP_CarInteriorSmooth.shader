@@ -71,6 +71,7 @@ Shader "EndlessCarDriving/URP_CarInteriorSmooth"
                 float3 bitanWS    : TEXCOORD3;
                 float2 uv         : TEXCOORD4;
                 float  fogFactor  : TEXCOORD5;
+                float3 cabinUvw   : TEXCOORD6;
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -104,6 +105,13 @@ Shader "EndlessCarDriving/URP_CarInteriorSmooth"
             half4 _EnvSkyHorizonColor;
             half4 _EnvSkyZenithColor;
 
+            // Light of the LED lines, baked by CockpitAmbientBuilder. rgb = direction it comes from, a = sqrt(amount / 16).
+            TEXTURE3D(_CabinAmbientVolume); SAMPLER(sampler_CabinAmbientVolume);
+            float4x4 _CabinAmbientToVolume;
+            float4x4 _CabinAmbientToWorld;
+            half4 _CabinAmbientColor;   // a = 0 while the lines are off
+            half  _CabinAmbientStrength;
+
             Varyings vert(Attributes IN)
             {
                 Varyings OUT = (Varyings)0;
@@ -121,6 +129,8 @@ Shader "EndlessCarDriving/URP_CarInteriorSmooth"
                 OUT.bitanWS    = normInputs.bitangentWS;
                 OUT.uv         = TRANSFORM_TEX(IN.uv, _BaseMap);
                 OUT.fogFactor  = ComputeFogFactor(posInputs.positionCS.z);
+                // Read the light a little in front of the surface, not inside the panel
+                OUT.cabinUvw   = _CabinAmbientColor.a > 0.0h ? mul(_CabinAmbientToVolume, float4(posInputs.positionWS + normInputs.normalWS * 0.02, 1.0)).xyz : 0.0;
                 return OUT;
             }
 
@@ -267,6 +277,20 @@ Shader "EndlessCarDriving/URP_CarInteriorSmooth"
                     color += (diffColor * (half)aWrap + F * (half)aSpec) * (half3)(addL.color * addL.distanceAttenuation);
                 }
                 #endif
+
+                if (_CabinAmbientColor.a > 0.001h)
+                {
+                    half4 baked = SAMPLE_TEXTURE3D_LOD(_CabinAmbientVolume, sampler_CabinAmbientVolume, IN.cabinUvw, 0);
+                    half amount = baked.a * baked.a * 16.0h;
+                    // Keeps the panels next to a line bright and lets the far corners of the cabin stay dark
+                    amount *= amount / (amount + 1.1h) * 1.25h * _CabinAmbientColor.a * _CabinAmbientStrength;
+                    half3 from = (half3)mul((float3x3)_CabinAmbientToWorld, baked.rgb * 2.0h - 1.0h);
+                    half facing = saturate(0.30h + 0.70h * (half)dot(N, from));
+                    half sheen = (half)pow(saturate(dot(N, normalize((float3)from + V + 1e-4))), 14.0) * lerp(0.05h, 0.45h, (half)effectiveSmooth);
+                    // The trim is almost black, so it gets a floor or it would swallow the light
+                    half3 surface = albedo * 0.55h + 0.045h;
+                    color += _CabinAmbientColor.rgb * (amount * (1.0h - 0.5h * uiGlowAmt)) * (surface * facing + F * sheen);
+                }
 
                 half lum = dot(albedo, half3(0.2126h, 0.7152h, 0.0722h));
                 half uiMask = smoothstep(0.055h, 0.26h, lum);

@@ -176,8 +176,8 @@ namespace EndlessCarDriving.EditorTools
 
             // 1. Configure imported PBR textures cleanly (Normals, Clamp/Repeat Wrap, High Aniso)
             ConfigureTextureImport($"{TexDir}/T_RealClouds_Equirect.png", false, true, true, 4096);
-            ConfigureTextureImport($"{TexDir}/T_HighwayAsphalt_Albedo.png", false, true, true, 2048);
-            ConfigureTextureImport($"{TexDir}/T_HighwayAsphalt_Normal.png", true, true, true, 1024);
+            ConfigureTextureImport($"{TexDir}/T_HighwayWorn_Albedo.png", false, true, true, 4096);
+            ConfigureTextureImport($"{TexDir}/T_HighwayWorn_Normal.png", true, true, true, 2048);
             ConfigureTextureImport($"{TexDir}/T_AsphaltDetail_Normal.png", true, true, true, 1024);
             ConfigureTextureImport($"{TexDir}/T_ConcreteBarrier_Albedo.png", false, true, true, 512);
             ConfigureTextureImport($"{TexDir}/T_SidewalkConcrete_Albedo.png", false, true, true, 1024);
@@ -212,7 +212,7 @@ namespace EndlessCarDriving.EditorTools
             Material matBarrier = CreateBarrierMaterial();
             Material matGrassTerrain = CreateGrassTerrainMaterial();
             Material matConcreteWalk = CreateSidewalkMaterial();
-            Material matUrbanApron = CreateSolidEnvMaterial($"{MatDir}/Mat_Env_UrbanApron.mat", new Color(0.055f, 0.062f, 0.078f), 0.18f, 0f);
+
             Material matGuardrail = CreateSolidEnvMaterial($"{MatDir}/Mat_Env_SteelGuardrail.mat", new Color(0.66f, 0.69f, 0.74f), 0.56f, 0f);
             Material matPole = CreateSolidEnvMaterial($"{MatDir}/Mat_Env_AluminumPole.mat", new Color(0.58f, 0.62f, 0.68f), 0.60f, 0f);
             Material matLampHead = CreateLampGlowMaterial($"{MatDir}/Mat_Env_StreetLampLED.mat", new Color(1.00f, 0.84f, 0.52f, 1f), new Color(1f, 0.8f, 0.45f, 1f), false);
@@ -250,7 +250,7 @@ namespace EndlessCarDriving.EditorTools
                 out Mesh _,
                 out Material matRealCityNear,
                 out Material _);
-            Mesh[] buildingArchetypes = HorizonCity1Builder.BuildIndividualBuildingMeshes();
+            CityBlockBuilder.CityAssets city = CityBlockBuilder.BuildAssets();
 
             Mesh pineMesh = SaveMeshAsset(BuildRealPineTreeMesh(), $"{MeshDir}/Mesh_Env_RealPineTree.asset");
             Mesh palmMesh = SaveMeshAsset(BuildRealPalmTreeMesh(), $"{MeshDir}/Mesh_Env_RealPalmTree.asset");
@@ -262,11 +262,11 @@ namespace EndlessCarDriving.EditorTools
             Mesh gantryTrussMesh = SaveMeshAsset(BuildGantryTrussMesh(), $"{MeshDir}/Mesh_Env_HighwayGantryTruss.asset");
             Mesh gantrySignMesh = SaveMeshAsset(BuildGantrySignBoardMesh(), $"{MeshDir}/Mesh_Env_HighwayGantrySign.asset");
             Mesh oceanMesh = SaveMeshAsset(BuildCoastalOceanMesh(), $"{MeshDir}/Mesh_Env_CoastalOcean.asset");
-            Mesh terrainVergeMesh = SaveMeshAsset(BuildSculptedRoadsideTerrainMesh(120f), $"{MeshDir}/Mesh_Env_RoadsideTerrain120m.asset");
+
 
             Material[] pineMats = { matPineBark, matPineNeedles };
             Material[] palmMats = { matPalmBark, matPalmFronds };
-            Material[] vergeMats = { matGrassTerrain, matConcreteWalk };
+            Material[] vergeMats = { matGrassTerrain, city.groundMaterial };
             var propLib = HorizonBiomeBuilder.BuildProceduralPropLibrary(pineMesh, pineMats, matConcreteWalk);
             var landmarkLib = HorizonLandmarkBuilder.BuildAllLandmarkAssets(matConcreteWalk);
 
@@ -320,7 +320,7 @@ namespace EndlessCarDriving.EditorTools
             {
                 chunkTransforms[c] = BuildPooledCorridorChunk(
                     c, TotalChunks, chunksParent,
-                    terrainVergeMesh, vergeMats, matUrbanApron,
+                    city.ground, vergeMats,
                     jerseyMesh, matBarrier,
                     wBeamMesh, matGuardrail,
                     poleMesh, matPole, lampLensMesh, matLampHead,
@@ -332,7 +332,6 @@ namespace EndlessCarDriving.EditorTools
 
             SerializedObject soBio = new SerializedObject(biomeRuntime);
             soBio.FindProperty("chunkLengthMeters").floatValue = 120f;
-            soBio.FindProperty("cycleSlotCount").intValue = 52;
 
             // Keep in step with EndlessGameManager.VrRenderScale
             var urp = GraphicsSettings.currentRenderPipeline as UnityEngine.Rendering.Universal.UniversalRenderPipelineAsset;
@@ -351,7 +350,7 @@ namespace EndlessCarDriving.EditorTools
             soBio.FindProperty("mountainTerrainMaterial").objectReferenceValue = propLib.matMountainTerrain;
             soBio.FindProperty("desertTerrainMaterial").objectReferenceValue = propLib.matDesertTerrain;
 
-            SetObjArray(soBio.FindProperty("buildingArchetypes"), buildingArchetypes);
+
             soBio.FindProperty("buildingMaterial").objectReferenceValue = matRealCityNear;
             soBio.FindProperty("palmMesh").objectReferenceValue = palmMesh;
             SetObjArray(soBio.FindProperty("palmMaterials"), palmMats);
@@ -390,6 +389,9 @@ namespace EndlessCarDriving.EditorTools
             soBio.FindProperty("tunnelFanMaterial").objectReferenceValue = landmarkLib.tunnelFanMaterial;
             soBio.FindProperty("flyoverInterchangeMesh").objectReferenceValue = landmarkLib.flyoverInterchangeMesh;
             soBio.ApplyModifiedPropertiesWithoutUndo();
+            CityBlockBuilder.Wire(biomeRuntime, city);
+            ScenicPropsBuilder.Wire(biomeRuntime);
+            RoadsideBarrierBuilder.Wire(biomeRuntime, matBarrier);
 
             var playerCar = Object.FindAnyObjectByType<VRCarController>();
             Light sun = FindMainDirectionalLight();
@@ -430,7 +432,7 @@ namespace EndlessCarDriving.EditorTools
 
         private static Transform BuildPooledCorridorChunk(
             int chunkIdx, int totalChunks, Transform parent,
-            Mesh terrainVergeMesh, Material[] vergeMats, Material matUrbanApron,
+            Mesh terrainVergeMesh, Material[] vergeMats,
             Mesh jerseyMesh, Material matBarrier,
             Mesh wBeamMesh, Material matGuardrail,
             Mesh poleMesh, Material matPole, Mesh lampLensMesh, Material matLampHead,
@@ -488,14 +490,6 @@ namespace EndlessCarDriving.EditorTools
             cityVisualsGo = new GameObject("CityVisuals");
             cityVisualsGo.transform.SetParent(root, false);
             CreateMultiMatMeshObj("RoadsideTerrainAndWalks", cityVisualsGo.transform, terrainVergeMesh, vergeMats, false);
-
-            var leftSlab = GameObject.CreatePrimitive(PrimitiveType.Cube);
-            leftSlab.name = "UrbanDistrictBaseSlab";
-            Object.DestroyImmediate(leftSlab.GetComponent<Collider>());
-            leftSlab.transform.SetParent(cityVisualsGo.transform, false);
-            leftSlab.transform.localPosition = new Vector3(-126f, -0.34f, 60f);
-            leftSlab.transform.localScale = new Vector3(196f, 0.36f, 120f);
-            leftSlab.GetComponent<MeshRenderer>().sharedMaterial = matUrbanApron;
 
             // Runtime Procedural Biome Terrain Mesh + Curbs (active in Mountain & Desert)
             GameObject terrGo = new GameObject("BiomeProceduralTerrain");
@@ -1259,15 +1253,28 @@ namespace EndlessCarDriving.EditorTools
             return mat;
         }
 
+        [MenuItem("Tools/Endless Car Driving/Update Road Surface")]
+        public static void UpdateRoadSurface()
+        {
+            ConfigureTextureImport($"{TexDir}/T_HighwayWorn_Albedo.png", false, true, true, 4096);
+            ConfigureTextureImport($"{TexDir}/T_HighwayWorn_Normal.png", true, true, true, 2048);
+            CreateAsphaltMaterial();
+            AssetDatabase.SaveAssets();
+        }
+
         private static Material CreateAsphaltMaterial()
         {
             Material mat = CreateOrUpdateMat($"{MatDir}/Mat_HighwayAsphaltPBR.mat", "EndlessCarDriving/URP_HighwayAsphalt");
-            mat.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/T_HighwayAsphalt_Albedo.png"));
-            mat.SetTexture("_BumpMap", AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/T_HighwayAsphalt_Normal.png"));
-            mat.SetTexture("_DetailBumpMap", AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/T_AsphaltDetail_Normal.png"));
-            mat.SetFloat("_BumpScale", 0.85f);
-            mat.SetFloat("_DetailBumpScale", 1.45f);
-            mat.SetFloat("_DetailTiling", 0.42f);
+            mat.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/T_HighwayWorn_Albedo.png"));
+            mat.SetTexture("_BumpMap", AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/T_HighwayWorn_Normal.png"));
+            mat.SetTexture("_DetailMap", RoadsideBarrierBuilder.LoadLinear($"{TexDir}/T_HighwayDetail.png"));
+            mat.SetTexture("_MarksMap", RoadsideBarrierBuilder.LoadLinear($"{TexDir}/T_HighwayMarks.png"));
+            mat.SetColor("_BaseColor", new Color(0.90f, 0.915f, 0.93f));
+            mat.SetFloat("_BumpScale", 0.55f);
+            mat.SetFloat("_DetailBumpScale", 0.9f);
+            mat.SetFloat("_DetailTone", 0.55f);
+            mat.SetFloat("_MarkStrength", 1.0f);
+            mat.SetColor("_DirtColor", new Color(0.20f, 0.175f, 0.14f));
             mat.SetFloat("_Smoothness", 0.30f);
             mat.SetFloat("_WetNightSmoothness", 0.24f);
             mat.SetFloat("_CatEyeIntensity", 1.35f);
@@ -1278,13 +1285,8 @@ namespace EndlessCarDriving.EditorTools
         private static Material CreateBarrierMaterial()
         {
             Material mat = CreateOrUpdateMat($"{MatDir}/Mat_HighwayConcreteBarrier.mat", "EndlessCarDriving/URP_HighwayBarrier");
-            mat.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/T_ConcreteBarrier_Albedo.png"));
-            mat.SetTexture("_BumpMap", AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/T_SidewalkConcrete_Normal.png"));
-            mat.SetFloat("_BumpScale", 1.25f);
-            mat.SetColor("_BaseColor", new Color(0.86f, 0.88f, 0.90f, 1f));
-            mat.SetFloat("_TileAlongZ", 0.22f);
-            mat.SetFloat("_BarrierHeight", 0.92f);
-            mat.SetFloat("_Smoothness", 0.16f);
+            mat.SetTexture("_BaseMap", AssetDatabase.LoadAssetAtPath<Texture2D>($"{TexDir}/T_BarrierConcrete.png"));
+            mat.SetColor("_BaseColor", Color.white);
             EditorUtility.SetDirty(mat);
             return mat;
         }
@@ -1427,7 +1429,7 @@ namespace EndlessCarDriving.EditorTools
             mat.SetColor("_ShallowColor", new Color(0.03f, 0.30f, 0.42f, 1f));
             mat.SetColor("_DeepColor", new Color(0.01f, 0.09f, 0.22f, 1f));
             mat.SetColor("_FoamColor", new Color(0.86f, 0.94f, 0.98f, 1f));
-            mat.SetFloat("_SeawallEdgeX", 32.0f);
+            mat.SetFloat("_SeawallEdgeX", HorizonTerrainField.CitySeawall);
             mat.SetFloat("_WaveScale", 0.024f);
             mat.SetFloat("_WaveSpeed", 0.36f);
             mat.SetFloat("_BumpScale", 0.88f);

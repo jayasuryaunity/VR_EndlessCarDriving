@@ -24,7 +24,7 @@ Material:
     serializedVersion: 3
     m_TexEnvs:
     - _BaseMap:
-        m_Texture: {fileID: 2800000, guid: 0495a193d0081dc49ba4e70ee38ed688, type: 3}
+        m_Texture: {fileID: 2800000, guid: ea50351432fbdc746b6e8f5bd5a8f749, type: 3}
         m_Scale: {x: 1, y: 1}
         m_Offset: {x: 0, y: 0}
     - _BumpMap:
@@ -35,9 +35,14 @@ Material:
     m_Floats:
     - _BarrierHeight: 0.92
     - _BumpScale: 1.25
+    - _JointSpacing: 6
     - _Smoothness: 0.16
     - _TileAlongZ: 0.22
     m_Colors:
-    - _BaseColor: {r: 0.86, g: 0.88, b: 0.9, a: 1}
+    - _BaseColor: {r: 1, g: 1, b: 1, a: 1}
+    - _GroundColor: {r: 0.26999995, g: 0.24999997, b: 0.21999997, a: 1}
+    - _RustColor: {r: 0.25999996, g: 0.11999995, b: 0.049999982, a: 1}
+    - _SteelColor: {r: 0.5, g: 0.52, b: 0.53999996, a: 1}
+    - _WoodColor: {r: 0.22999996, g: 0.17999998, b: 0.13499996, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

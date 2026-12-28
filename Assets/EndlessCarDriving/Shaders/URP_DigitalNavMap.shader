@@ -64,7 +64,7 @@ Shader "EndlessCarDriving/URP_DigitalNavMap"
             float  _NavCarLaneX;
             float  _NavSteerYaw;
             float  _NavCongestion;
-            float  _NavBiomeKind;      // 0=City, 1=Mountain, 2=Desert, 3=Forest
+            float  _NavBiomeKind;      // 0=City, 1=Mountain, 2=Desert, 3=Forest, 4=Coast, 5=Redwood
             float  _NavLandmarkType;   // 0=None, 1=Bridge, 2=Tunnel, 3=CityExit
             float  _NavLandmarkDistM;  // Distance ahead in meters along road
             float  _NavTrafficCount;
@@ -156,6 +156,7 @@ Shader "EndlessCarDriving/URP_DigitalNavMap"
                 half3 groundCol = cityBg;
                 if (_NavBiomeKind > 0.5 && _NavBiomeKind < 1.5) groundCol = mtnBg;
                 else if (_NavBiomeKind >= 1.5 && _NavBiomeKind < 2.5) groundCol = desertBg;
+                else if (_NavBiomeKind >= 3.5 && _NavBiomeKind < 4.5) groundCol = half3(0.018h, 0.020h, 0.017h);
                 else if (_NavBiomeKind >= 2.5) groundCol = forestBg;
 
                 // Subtle urban / park map blocks & secondary side-streets / curved exit ramps outside main highway

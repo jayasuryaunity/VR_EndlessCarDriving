@@ -49,6 +49,7 @@ namespace EndlessCarDriving.Environment
         [Header("Endless Corridor Chunk Pool")]
         [SerializeField] private float chunkLengthMeters = 120f;
         private Light carCabinLight;
+        private Vehicle.CockpitAmbientLight cabinAmbient;
         [SerializeField] private int behindChunkOffset = 2;
         [SerializeField] private Transform[] corridorChunks;
 
@@ -343,6 +344,9 @@ namespace EndlessCarDriving.Environment
                     }
                 }
                 carCabinLight.enabled = (mode == TimeOfDayMode.Night);
+
+                if (cabinAmbient == null) cabinAmbient = playerCar.GetComponentInChildren<Vehicle.CockpitAmbientLight>(true);
+                if (cabinAmbient != null) cabinAmbient.SetOn(mode == TimeOfDayMode.Night);
             }
         }
 

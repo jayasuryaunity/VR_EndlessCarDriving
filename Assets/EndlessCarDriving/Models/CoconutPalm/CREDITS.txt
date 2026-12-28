@@ -1,0 +1,7 @@
+Coconut Palm
+Author: evolveduk
+Source: https://sketchfab.com/3d-models/coconut-palm-26e787f2ff2e4c0fb004c3b0210805a3
+License: CC BY 4.0, https://creativecommons.org/licenses/by/4.0/
+Changes: split into two trees, triangle count reduced, bark textures merged into one atlas.
+
+This credit must be shown in the game or its store page.

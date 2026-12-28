@@ -446,26 +446,6 @@ namespace EndlessCarDriving.EditorTools
             AssetDatabase.SaveAssets();
         }
 
-        /// <summary>
-        /// Exports 8 individual 360-degree watertight high-detail building meshes (base at Y=0, centered at X/Z=0)
-        /// for true non-repeating procedural city layout via GPU instancing.
-        /// </summary>
-        public static Mesh[] BuildIndividualBuildingMeshes()
-        {
-            Directory.CreateDirectory(MeshOutDir);
-            Mesh[] archetypes = new Mesh[8];
-            for (int a = 0; a < 8; a++)
-            {
-                var mb = new ArchMeshBuilder();
-                float w = 26f, d = 24f, h = (a <= 3) ? 76f : 56f;
-                BuildBuildingArchetype(mb, a, Vector3.zero, w, d, h, 0f, (a * 0.137f + 0.19f) % 1f, 0.65f);
-                archetypes[a] = SaveMeshAsset(mb.ToMesh($"Mesh_Arch_Building_{a}"), $"{MeshOutDir}/Mesh_Arch_Building_{a}.asset");
-            }
-            AssetDatabase.SaveAssets();
-            Debug.Log($"[HorizonCity1Builder] Exported 8 individual 360° Building Archetype meshes for procedural city generation.");
-            return archetypes;
-        }
-
         private static void BuildBuildingArchetype(ArchMeshBuilder mb, int archetype, Vector3 basePos, float w, float d, float totalH, float yaw, float seed, float tierFlag)
         {
             Color tint = Color.Lerp(new Color(0.92f, 0.95f, 1.00f), new Color(1.00f, 0.96f, 0.90f), seed);

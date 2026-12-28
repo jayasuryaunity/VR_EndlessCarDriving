@@ -34,6 +34,7 @@ namespace EndlessCarDriving.Vehicle
         {
             Transform rootTr = transform;
             var mergeGroups = new Dictionary<Material, List<MeshFilter>>();
+            var baked = GetComponent<CockpitVisibilitySet>();
 
             foreach (var mr in GetComponentsInChildren<MeshRenderer>(true))
             {
@@ -70,7 +71,7 @@ namespace EndlessCarDriving.Vehicle
                     mr.shadowCastingMode = ShadowCastingMode.Off;
 
                 // Batch purely static trim sub-meshes that have zero scripts/colliders and < 4000 tris
-                if (!protectedAnimated && Application.isPlaying && mf.sharedMesh.isReadable && tris > 0 && tris < 4000 &&
+                if (!protectedAnimated && Application.isPlaying && (baked == null || !baked.Covers(mr)) && mf.sharedMesh.isReadable && tris > 0 && tris < 4000 &&
                     mr.sharedMaterials != null && mr.sharedMaterials.Length == 1 &&
                     mr.transform.childCount == 0 && IsPureMeshGameObject(mr.gameObject))
                 {

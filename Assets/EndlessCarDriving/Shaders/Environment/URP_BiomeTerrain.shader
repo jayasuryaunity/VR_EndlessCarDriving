@@ -69,7 +69,7 @@ Shader "EndlessCarDriving/URP_BiomeTerrain"
                 float3 normalWS   : TEXCOORD1;
                 half4  color      : COLOR;
                 float  fogFactor  : TEXCOORD2;
-                half2  biome      : TEXCOORD3;
+                half3  biome      : TEXCOORD3; // z = 1 palm coast, -1 redwoods
                 UNITY_VERTEX_INPUT_INSTANCE_ID
                 UNITY_VERTEX_OUTPUT_STEREO
             };
@@ -119,48 +119,51 @@ Shader "EndlessCarDriving/URP_BiomeTerrain"
                 return lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y);
             }
 
+            // Projections that would add under 3% get weight 0, and the samplers below skip their texture reads. Weights
+            // reach 0 exactly where a read is skipped, so no edge shows.
+            float3 TriplanarWeights(float3 absN)
+            {
+                float3 w = pow(absN, 3.5);
+                w /= max(0.0001, w.x + w.y + w.z);
+                w = max(w - 0.03, 0.0);
+                return w / max(0.0001, w.x + w.y + w.z);
+            }
+
             // Fine layer up close, multiplied by a rotated large layer to hide tiling. Past 180 m only the large layer is
             // sampled: the fine one would have mipped to a flat colour and left distant slopes looking like plastic.
             half3 SampleTriplanarDetailAlbedo(TEXTURE2D_PARAM(tex, samp), float3 posWS, float3 absN, float scale, float camDist)
             {
-                float3 w = pow(absN, 3.5);
-                w /= max(0.0001, w.x + w.y + w.z);
+                float3 w = TriplanarWeights(absN);
 
                 float2 rotXZ = float2(posWS.x * 0.866 - posWS.z * 0.5, posWS.x * 0.5 + posWS.z * 0.866);
                 float farScale = scale * 0.27;
-                half3 cx2 = SAMPLE_TEXTURE2D(tex, samp, posWS.zy * farScale + float2(0.37, 0.19)).rgb;
-                half3 cy2 = SAMPLE_TEXTURE2D(tex, samp, rotXZ * farScale + float2(0.13, 0.61)).rgb;
-                half3 cz2 = SAMPLE_TEXTURE2D(tex, samp, posWS.xy * farScale + float2(0.53, 0.29)).rgb;
-                half3 macroCol = cx2 * (half)w.x + cy2 * (half)w.y + cz2 * (half)w.z;
+                half3 macroCol = 0.0h;
+                if (w.x > 0.0) macroCol += SAMPLE_TEXTURE2D(tex, samp, posWS.zy * farScale + float2(0.37, 0.19)).rgb * (half)w.x;
+                if (w.y > 0.0) macroCol += SAMPLE_TEXTURE2D(tex, samp, rotXZ * farScale + float2(0.13, 0.61)).rgb * (half)w.y;
+                if (w.z > 0.0) macroCol += SAMPLE_TEXTURE2D(tex, samp, posWS.xy * farScale + float2(0.53, 0.29)).rgb * (half)w.z;
 
                 if (camDist > 180.0)
                     return macroCol * 1.05h;
 
-                half3 cx1 = SAMPLE_TEXTURE2D(tex, samp, posWS.zy * scale).rgb;
-                half3 cy1 = SAMPLE_TEXTURE2D(tex, samp, posWS.xz * scale).rgb;
-                half3 cz1 = SAMPLE_TEXTURE2D(tex, samp, posWS.xy * scale).rgb;
-                half3 nearCol = cx1 * (half)w.x + cy1 * (half)w.y + cz1 * (half)w.z;
+                half3 nearCol = 0.0h;
+                if (w.x > 0.0) nearCol += SAMPLE_TEXTURE2D(tex, samp, posWS.zy * scale).rgb * (half)w.x;
+                if (w.y > 0.0) nearCol += SAMPLE_TEXTURE2D(tex, samp, posWS.xz * scale).rgb * (half)w.y;
+                if (w.z > 0.0) nearCol += SAMPLE_TEXTURE2D(tex, samp, posWS.xy * scale).rgb * (half)w.z;
 
                 half3 detailed = lerp(nearCol, nearCol * macroCol * 1.45h, 0.48h);
                 return lerp(detailed, macroCol * 1.05h, (half)smoothstep(70.0, 180.0, camDist));
             }
             float3 SampleTriplanarNormalWS(TEXTURE2D_PARAM(tex, samp), float3 posWS, float3 N, float3 absN, float scale, float bumpStr)
             {
-                float3 w = pow(absN, 3.5);
-                w /= max(0.0001, w.x + w.y + w.z);
-
-                float3 nx = UnpackNormalScale(SAMPLE_TEXTURE2D(tex, samp, posWS.zy * scale), bumpStr);
-                float3 ny = UnpackNormalScale(SAMPLE_TEXTURE2D(tex, samp, posWS.xz * scale), bumpStr);
-                float3 nz = UnpackNormalScale(SAMPLE_TEXTURE2D(tex, samp, posWS.xy * scale), bumpStr);
-
-                float3 tx = float3(0.0, nx.y, nx.x) + N;
-                float3 ty = float3(ny.x, 0.0, ny.y) + N;
-                float3 tz = float3(nz.x, nz.y, 0.0) + N;
-
-                return normalize(tx * w.x + ty * w.y + tz * w.z);
+                float3 w = TriplanarWeights(absN);
+                float3 sum = N;
+                if (w.x > 0.0) sum.zy += UnpackNormalScale(SAMPLE_TEXTURE2D(tex, samp, posWS.zy * scale), bumpStr).xy * w.x;
+                if (w.y > 0.0) sum.xz += UnpackNormalScale(SAMPLE_TEXTURE2D(tex, samp, posWS.xz * scale), bumpStr).xy * w.y;
+                if (w.z > 0.0) sum.xy += UnpackNormalScale(SAMPLE_TEXTURE2D(tex, samp, posWS.xy * scale), bumpStr).xy * w.z;
+                return normalize(sum);
             }
 
-            half3 AlpineSurface(float3 posWS, float3 N, float3 absN, float camDist, float cliffBlend, float macroNoise, float fineNoise, float snow, float canopy,
+            half3 AlpineSurface(float3 posWS, float3 N, float3 absN, float camDist, float cliffBlend, float macroNoise, float fineNoise, float snow, float canopy, float region,
                 TEXTURE2D_PARAM(flatTex, flatSamp), TEXTURE2D_PARAM(steepTex, steepSamp), float flatScale, float steepScale)
             {
                 half3 albFlat  = SampleTriplanarDetailAlbedo(TEXTURE2D_ARGS(flatTex, flatSamp), posWS, absN, flatScale, camDist) * _FlatTint.rgb;
@@ -170,13 +173,25 @@ Shader "EndlessCarDriving/URP_BiomeTerrain"
                 float screeMask = smoothstep(0.22, 0.58, 1.0 - saturate(N.y)) * 0.55 + macroNoise * 0.25;
                 albFlat = lerp(albFlat * half3(0.84, 0.94, 0.78), albSteep * 0.92h, (half)saturate(screeMask * 0.45));
 
+                // Coast: dry golden grass on the hill side, sand on the sea side, dark where the waves reach it.
+                // Redwoods: a floor of brown needles.
+                half coast = (half)saturate(region), litter = (half)saturate(-region);
+                half turf = dot(albFlat, half3(0.3, 0.59, 0.11));
+                half3 dryGrass = turf * half3(2.65, 1.95, 0.92) + half3(0.055, 0.037, 0.010);
+                half3 sand = half3(0.56, 0.455, 0.325) * (0.72h + turf * 1.5h) * (half)lerp(0.92, 1.06, fineNoise);
+                sand *= (half)lerp(0.55, 1.0, smoothstep(-2.2, -1.2, posWS.y));
+                half onBeach = (half)smoothstep(17.0, 31.0, posWS.x + (macroNoise + fineNoise - 1.0) * 14.0);
+                albFlat = lerp(albFlat, lerp(dryGrass, sand, onBeach), coast * (half)lerp(0.80, 1.0, max(onBeach, macroNoise)));
+                albFlat = lerp(albFlat, turf * half3(1.55, 1.02, 0.66), litter * (half)smoothstep(0.25, 0.65, fineNoise * 0.6 + macroNoise * 0.5) * 0.8h);
+
                 // Geological granite vein bands
                 float vein = smoothstep(0.72, 0.92, TerrainValueNoise(float2(posWS.x * 0.04 + posWS.y * 0.08, posWS.z * 0.04)));
                 albSteep = lerp(albSteep, albSteep * half3(0.68, 0.70, 0.74), (half)(vein * 0.45));
 
                 // Conifer cover on slopes beyond the instanced trees, thinning out over rock and in clearings
                 float crowns = TerrainValueNoise(posWS.xz * 0.21) * 0.6 + TerrainValueNoise(posWS.xz * 0.055 + 9.7) * 0.7;
-                float forest = canopy * smoothstep(0.42, 0.72, crowns) * smoothstep(110.0, 240.0, camDist);
+                // Denser, and from closer up, behind the redwoods
+                float forest = canopy * smoothstep(0.42 - 0.26 * litter, 0.72 - 0.24 * litter, crowns) * smoothstep(110.0 - 45.0 * litter, 240.0 - 100.0 * litter, camDist);
                 half3 crownCol = lerp(half3(0.014, 0.030, 0.018), half3(0.055, 0.082, 0.040), (half)(fineNoise * fineNoise));
                 albFlat = lerp(albFlat, crownCol, (half)(forest * 0.94));
 
@@ -192,7 +207,8 @@ Shader "EndlessCarDriving/URP_BiomeTerrain"
                 TEXTURE2D_PARAM(flatTex, flatSamp), TEXTURE2D_PARAM(steepTex, steepSamp), float flatScale, float steepScale)
             {
                 half3 albFlat  = SampleTriplanarDetailAlbedo(TEXTURE2D_ARGS(flatTex, flatSamp), posWS, absN, flatScale, camDist) * _FlatTint.rgb;
-                half3 albSteep = SampleTriplanarDetailAlbedo(TEXTURE2D_ARGS(steepTex, steepSamp), posWS, absN, steepScale, camDist) * _SteepTint.rgb;
+                half3 albSteep = 0.0h;
+                if (cliffBlend > 0.0) albSteep = SampleTriplanarDetailAlbedo(TEXTURE2D_ARGS(steepTex, steepSamp), posWS, absN, steepScale, camDist) * _SteepTint.rgb;
 
                 // Multi-band sedimentary Navajo sandstone strata + dark vertical desert varnish streaks
                 float warp = (macroNoise - 0.5) * 4.5 + (fineNoise - 0.5) * 0.9;
@@ -236,7 +252,9 @@ Shader "EndlessCarDriving/URP_BiomeTerrain"
                 OUT.positionWS = posWS;
                 OUT.normalWS   = TransformObjectToWorldNormal(IN.normalOS);
                 OUT.color      = IN.color;
-                OUT.biome      = (half2)IN.biome.xy;
+                float loopM = frac(posWS.z / 9120.0) * 9120.0;
+                float region = smoothstep(5880.0, 6120.0, loopM) - 2.0 * smoothstep(7320.0, 7560.0, loopM) + smoothstep(8760.0, 8900.0, loopM);
+                OUT.biome      = half3(IN.biome.xy, region);
                 OUT.fogFactor  = ComputeFogFactor(OUT.positionCS.z) * _FogFadeFactor;
                 return OUT;
             }
@@ -263,7 +281,7 @@ Shader "EndlessCarDriving/URP_BiomeTerrain"
                 half3 albedo;
                 #if defined(_BIOME_BLEND)
                     float desertW = saturate(IN.biome.x + (macroNoise - 0.5) * 0.9 * IN.biome.x * (1.0 - IN.biome.x) * 4.0);
-                    half3 alpineCol = AlpineSurface(IN.positionWS, N, absN, camDist, cliffBlend, macroNoise, fineNoise, IN.color.b, IN.biome.y,
+                    half3 alpineCol = AlpineSurface(IN.positionWS, N, absN, camDist, cliffBlend, macroNoise, fineNoise, IN.color.b, IN.biome.y, IN.biome.z,
                         TEXTURE2D_ARGS(_PrimaryAlbedo, sampler_PrimaryAlbedo), TEXTURE2D_ARGS(_SteepAlbedo, sampler_SteepAlbedo), _FlatScale, _SteepScale);
                     half3 desertCol = DesertSurface(IN.positionWS, N, absN, camDist, cliffBlend, slopeSteep, macroNoise, fineNoise,
                         TEXTURE2D_ARGS(_DesertFlatAlbedo, sampler_PrimaryAlbedo), TEXTURE2D_ARGS(_DesertSteepAlbedo, sampler_SteepAlbedo), _DesertFlatScale, _DesertSteepScale);
@@ -273,7 +291,7 @@ Shader "EndlessCarDriving/URP_BiomeTerrain"
                         albedo = DesertSurface(IN.positionWS, N, absN, camDist, cliffBlend, slopeSteep, macroNoise, fineNoise,
                             TEXTURE2D_ARGS(_PrimaryAlbedo, sampler_PrimaryAlbedo), TEXTURE2D_ARGS(_SteepAlbedo, sampler_SteepAlbedo), _FlatScale, _SteepScale);
                     else
-                        albedo = AlpineSurface(IN.positionWS, N, absN, camDist, cliffBlend, macroNoise, fineNoise, IN.color.b, IN.biome.y,
+                        albedo = AlpineSurface(IN.positionWS, N, absN, camDist, cliffBlend, macroNoise, fineNoise, IN.color.b, IN.biome.y, IN.biome.z,
                             TEXTURE2D_ARGS(_PrimaryAlbedo, sampler_PrimaryAlbedo), TEXTURE2D_ARGS(_SteepAlbedo, sampler_SteepAlbedo), _FlatScale, _SteepScale);
                 #endif
                 albedo *= (half)lerp(0.84, 1.16, macroNoise);
@@ -282,15 +300,20 @@ Shader "EndlessCarDriving/URP_BiomeTerrain"
                 if (camDist < 85.0)
                 {
                     float nStr = (_IsDesertMode > 0.5 ? _BumpStrength * 0.70 : _BumpStrength) * (1.0 - smoothstep(45.0, 85.0, camDist));
-                    float3 nFlat  = SampleTriplanarNormalWS(TEXTURE2D_ARGS(_PrimaryNormal, sampler_PrimaryNormal), IN.positionWS, N, absN, _FlatScale, nStr);
-                    float3 nSteep = SampleTriplanarNormalWS(TEXTURE2D_ARGS(_SteepNormal, sampler_SteepNormal), IN.positionWS, N, absN, _SteepScale, nStr * 1.15);
+                    float3 nFlat = N, nSteep = N;
+                    if (cliffBlend < 1.0) nFlat  = SampleTriplanarNormalWS(TEXTURE2D_ARGS(_PrimaryNormal, sampler_PrimaryNormal), IN.positionWS, N, absN, _FlatScale, nStr);
+                    if (cliffBlend > 0.0) nSteep = SampleTriplanarNormalWS(TEXTURE2D_ARGS(_SteepNormal, sampler_SteepNormal), IN.positionWS, N, absN, _SteepScale, nStr * 1.15);
                     finalN = normalize(lerp(nFlat, nSteep, cliffBlend));
                 }
                 else
                 {
                     // Gully- and buttress-sized relief for distant faces, from the same rock normal map stretched to ~100 m
-                    float farStr = 1.5 * smoothstep(85.0, 200.0, camDist) * lerp(0.45, 1.0, cliffBlend);
-                    finalN = SampleTriplanarNormalWS(TEXTURE2D_ARGS(_SteepNormal, sampler_SteepNormal), IN.positionWS, N, absN, _SteepScale * 0.2, farStr);
+                    // Snow fills the small hollows. A second, larger and rotated layer breaks up the repeat of the first.
+                    float farStr = smoothstep(85.0, 200.0, camDist) * lerp(0.45, 1.0, cliffBlend) * (1.0 - 0.55 * smoothstep(0.35, 0.7, IN.color.b));
+                    float3 rotPos = float3(IN.positionWS.x * 0.80 - IN.positionWS.z * 0.60, IN.positionWS.y, IN.positionWS.x * 0.60 + IN.positionWS.z * 0.80);
+                    float3 nMid = SampleTriplanarNormalWS(TEXTURE2D_ARGS(_SteepNormal, sampler_SteepNormal), IN.positionWS, N, absN, _SteepScale * 0.2, farStr * 0.8);
+                    float3 nBig = SampleTriplanarNormalWS(TEXTURE2D_ARGS(_SteepNormal, sampler_SteepNormal), rotPos, N, absN, _SteepScale * 0.063, farStr);
+                    finalN = normalize(nMid + nBig);
                 }
                 Light mainLight = GetMainLight();
                 float3 L = normalize(mainLight.direction);
@@ -324,8 +347,8 @@ Shader "EndlessCarDriving/URP_BiomeTerrain"
                 float nearRoad = (1.0 - smoothstep(13.0, 25.0, abs(IN.positionWS.x))) * (1.0 - smoothstep(2.5, 8.0, IN.positionWS.y));
                 float poolCycle = 0.5 + 0.5 * cos((IN.positionWS.z - 20.0) * (6.2831853 / 40.0));
                 float pool = pow(max(1e-4, poolCycle), 2.6) * nearRoad * nightBoost;
-                half3 lampCol = lerp(half3(0.08, 0.68, 0.95), half3(0.98, 0.58, 0.18), step(0.0, sin(IN.positionWS.z * 0.0523599)));
-                litCol += lampCol * (half)(pool * 0.22);
+                half3 lampCol = lerp(half3(0.66, 0.82, 0.95), half3(1.0, 0.72, 0.42), step(0.0, sin(IN.positionWS.z * 0.0523599)));
+                litCol += albedo * lampCol * (half)(pool * 0.70); // light on the ground, not paint: a flat add looked like water
 
                 litCol = MixFog(litCol, IN.fogFactor);
                 return half4(litCol, 1.0);
