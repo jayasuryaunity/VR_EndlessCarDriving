@@ -33,24 +33,24 @@ Material:
         m_Offset: {x: 0, y: 0}
     m_Ints: []
     m_Floats:
-    - _CityGlowStrength: 0.18
-    - _CloudCoverage: 0.28
+    - _CityGlowStrength: 0.1
+    - _CloudCoverage: 0.52
     - _CloudSoftness: 0.24
     - _CloudSpeed: 0.0032
-    - _NightFactor: 1
-    - _StarIntensity: 1.65
+    - _NightFactor: 0.04
+    - _StarIntensity: 0
     - _SunGlowIntensity: 0.85
     - _SunGlowPower: 14
     - _SunSize: 0.022
     m_Colors:
-    - _CityHorizonGlow: {r: 0.06, g: 0.28, b: 0.48, a: 1}
-    - _CloudColorLit: {r: 0.12, g: 0.18, b: 0.28, a: 1}
-    - _CloudColorShadow: {r: 0.025, g: 0.04, b: 0.072, a: 1}
-    - _GroundColor: {r: 0.018, g: 0.03, b: 0.055, a: 1}
-    - _HorizonColor: {r: 0.048, g: 0.086, b: 0.155, a: 1}
-    - _MidSkyColor: {r: 0.024, g: 0.042, b: 0.082, a: 1}
-    - _SunColor: {r: 0.55, g: 0.7, b: 0.96, a: 1}
-    - _SunDir: {r: -0.4493971, g: 0.52991927, b: 0.7191856, a: 0}
-    - _ZenithColor: {r: 0.012, g: 0.022, b: 0.048, a: 1}
+    - _CityHorizonGlow: {r: 0.85, g: 0.92, b: 1, a: 1}
+    - _CloudColorLit: {r: 1, g: 0.99, b: 0.97, a: 1}
+    - _CloudColorShadow: {r: 0.62, g: 0.74, b: 0.89, a: 1}
+    - _GroundColor: {r: 0.24, g: 0.42, b: 0.54, a: 1}
+    - _HorizonColor: {r: 0.75, g: 0.9, b: 0.99, a: 1}
+    - _MidSkyColor: {r: 0.34, g: 0.65, b: 0.94, a: 1}
+    - _SunColor: {r: 1, g: 0.96, b: 0.89, a: 1}
+    - _SunDir: {r: -0.3596361, g: 0.64278764, b: 0.67637706, a: 0}
+    - _ZenithColor: {r: 0.11, g: 0.37, b: 0.8, a: 1}
   m_BuildTextureStacks: []
   m_AllowLocking: 1

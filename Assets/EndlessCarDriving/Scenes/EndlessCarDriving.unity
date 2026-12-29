@@ -86206,6 +86206,11 @@ MonoBehaviour:
   heavyCrashClosingKmh: 40
   heavyCrashCooldownSec: 0.65
   triggerGameOverOnHeavyCrash: 1
+  dividerMinDamageKmh: 3
+  dividerScrapeSpeedShare: 0.14
+  dividerLightHitBoost: 2
+  dividerDamageCooldownSec: 0.45
+  dividerReboundMs: 0.6
 --- !u!114 &2137494284
 MonoBehaviour:
   m_ObjectHideFlags: 0
