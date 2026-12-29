@@ -39,6 +39,8 @@ namespace EndlessCarDriving.Vehicle
 
         [Header("Mix Levels")]
         [SerializeField] [Range(0f, 1.5f)] private float masterVolume = 0.85f;
+        private float Volume => masterVolume * Core.GameSettings.EngineVolume.Value;
+        private IVehicleTelemetry car;
 
         private float prevThrottle;
         private bool prevNitroActive;
@@ -82,6 +84,7 @@ namespace EndlessCarDriving.Vehicle
         private void Awake()
         {
             if (carController == null) carController = GetComponentInParent<VRCarController>();
+            car = carController != null ? carController : GetComponentInParent<IVehicleTelemetry>();
             if (gearShifter == null && carController != null) gearShifter = carController.GetComponentInChildren<VRGearShifter>();
 
             if (idleSrc == null || lowSrc == null || midSrc == null || highSrc == null || sfxSrc == null)
@@ -90,13 +93,13 @@ namespace EndlessCarDriving.Vehicle
 
         private void OnEnable()
         {
-            if (carController != null) carController.OnGearShifted += HandleGearShifted;
+            if (car != null) car.OnGearShifted += HandleGearShifted;
             if (gearShifter != null) gearShifter.OnGearChanged += HandleConsoleShiftClick;
         }
 
         private void OnDisable()
         {
-            if (carController != null) carController.OnGearShifted -= HandleGearShifted;
+            if (car != null) car.OnGearShifted -= HandleGearShifted;
             if (gearShifter != null) gearShifter.OnGearChanged -= HandleConsoleShiftClick;
         }
 
@@ -140,13 +143,16 @@ namespace EndlessCarDriving.Vehicle
             src.playOnAwake = false;
             src.volume = loop ? 0f : 1f;
             src.pitch = 1f;
-            src.spatialBlend = 0.18f;
-            src.minDistance = 2.0f;
-            src.maxDistance = 25f;
-            src.priority = priority;
+            // The player hears this car from inside, and a rival from where it is on the road
+            bool fromOutside = carController == null;
+            src.spatialBlend = fromOutside ? 1f : 0.18f;
+            src.minDistance = fromOutside ? 4f : 2f;
+            src.maxDistance = fromOutside ? 140f : 25f;
+            src.dopplerLevel = fromOutside ? 0.4f : 1f;
+            src.priority = fromOutside ? priority + 40 : priority;
 
             lpf = null;
-            if (loop && priority <= 46)
+            if (loop && priority <= 46 && !fromOutside)
             {
                 lpf = child.AddComponent<AudioLowPassFilter>();
                 lpf.cutoffFrequency = 18000f;
@@ -191,9 +197,9 @@ namespace EndlessCarDriving.Vehicle
                 return;
             }
 
-            float targetRpm = carController != null ? carController.CurrentRpm : 720f;
-            float throttle = carController != null ? carController.CurrentThrottle : 0f;
-            bool nitroActive = carController != null && carController.IsNitroActive;
+            float targetRpm = car != null ? car.CurrentRpm : 720f;
+            float throttle = car != null ? car.CurrentThrottle : 0f;
+            bool nitroActive = car != null && car.IsNitroActive;
             bool isPlaying = gm != null && gm.CurrentState == GameState.Playing;
 
             smoothedRpm = Mathf.Lerp(smoothedRpm, targetRpm, Time.deltaTime * 16f);
@@ -207,7 +213,7 @@ namespace EndlessCarDriving.Vehicle
             float sum = Mathf.Max(0.001f, wIdle + wLow + wMid + wHigh);
             wIdle /= sum; wLow /= sum; wMid /= sum; wHigh /= sum;
 
-            float loadGain = Mathf.Lerp(0.56f, 1.08f, throttle) * masterVolume * (isPlaying ? 1.0f : 0.42f);
+            float loadGain = Mathf.Lerp(0.56f, 1.08f, throttle) * Volume * (isPlaying ? 1.0f : 0.42f);
 
             if (idleSrc != null) { idleSrc.volume = wIdle * loadGain * 0.85f; idleSrc.pitch = Mathf.Clamp(rpm / 820f, 0.72f, 2.2f); }
             if (lowSrc != null)  { lowSrc.volume = wLow * loadGain * 0.95f;   lowSrc.pitch = Mathf.Clamp(rpm / 2250f, 0.55f, 1.95f); }
@@ -231,13 +237,13 @@ namespace EndlessCarDriving.Vehicle
                 if (sfxSrc != null && nitroStartClip != null)
                 {
                     sfxSrc.pitch = Random.Range(0.98f, 1.04f);
-                    sfxSrc.PlayOneShot(nitroStartClip, 1.0f * masterVolume);
+                    sfxSrc.PlayOneShot(nitroStartClip, 1.0f * Volume);
                 }
                 if (nitroSrc != null && nitroSrc.clip != null)
                 {
                     nitroSrc.time = 0f;
                     if (!nitroSrc.isPlaying) nitroSrc.Play();
-                    nitroSrc.volume = 0.54f * masterVolume;
+                    nitroSrc.volume = 0.54f * Volume;
                 }
             }
             else if (isPlaying && !nitroActive && prevNitroActive)
@@ -245,14 +251,14 @@ namespace EndlessCarDriving.Vehicle
                 if (sfxSrc != null && nitroReleaseClip != null)
                 {
                     sfxSrc.pitch = Random.Range(0.96f, 1.05f);
-                    sfxSrc.PlayOneShot(nitroReleaseClip, 0.85f * masterVolume);
+                    sfxSrc.PlayOneShot(nitroReleaseClip, 0.85f * Volume);
                 }
             }
             prevNitroActive = isPlaying && nitroActive;
 
             if (nitroSrc != null)
             {
-                float targetNitroVol = nitroActive ? 0.90f * masterVolume : 0f;
+                float targetNitroVol = nitroActive ? 0.90f * Volume : 0f;
                 nitroSrc.volume = Mathf.Lerp(nitroSrc.volume, targetNitroVol, Time.deltaTime * (nitroActive ? 14f : 9f));
                 nitroSrc.pitch = Mathf.Lerp(0.96f, 1.48f, Mathf.Clamp01(rpm / 7300f)) + (nitroActive ? 0.08f : 0f);
             }
@@ -270,7 +276,7 @@ namespace EndlessCarDriving.Vehicle
                 if (sfxSrc != null && cracklePopClip != null)
                 {
                     sfxSrc.pitch = Random.Range(0.84f, 1.24f);
-                    sfxSrc.PlayOneShot(cracklePopClip, Random.Range(0.42f, 0.74f) * masterVolume);
+                    sfxSrc.PlayOneShot(cracklePopClip, Random.Range(0.42f, 0.74f) * Volume);
                 }
             }
             prevThrottle = throttle;
@@ -293,13 +299,13 @@ namespace EndlessCarDriving.Vehicle
                 if (cracklePopClip != null)
                 {
                     sfxSrc.pitch = Random.Range(0.92f, 1.12f);
-                    sfxSrc.PlayOneShot(cracklePopClip, 0.58f * masterVolume);
+                    sfxSrc.PlayOneShot(cracklePopClip, 0.58f * Volume);
                 }
             }
             else if (newGear > 0 && upshiftBarkClip != null)
             {
                 sfxSrc.pitch = Random.Range(0.96f, 1.08f);
-                sfxSrc.PlayOneShot(upshiftBarkClip, 0.78f * masterVolume);
+                sfxSrc.PlayOneShot(upshiftBarkClip, 0.78f * Volume);
             }
         }
 
@@ -308,7 +314,7 @@ namespace EndlessCarDriving.Vehicle
             if (sfxSrc != null && shifterClickClip != null)
             {
                 sfxSrc.pitch = Random.Range(0.95f, 1.06f);
-                sfxSrc.PlayOneShot(shifterClickClip, 0.52f * masterVolume);
+                sfxSrc.PlayOneShot(shifterClickClip, 0.52f * Volume);
             }
         }
     }

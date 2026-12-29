@@ -45,6 +45,7 @@ namespace EndlessCarDriving.UI
         private float shownAtUnscaledTime = -10f;
         private bool quitHovered;
         private bool listenersBound;
+        private RaceResultSkin raceSkin;
 
         private void Awake()
         {
@@ -141,6 +142,7 @@ namespace EndlessCarDriving.UI
 
         private void PopulateStats(EndlessGameManager manager)
         {
+            raceSkin?.Restore();
             float score = manager != null ? manager.Score : 0f;
             float distKm = manager != null ? manager.DistanceKm : 0f;
             int nearMisses = manager != null ? manager.RunNearMissCount : 0;
@@ -163,7 +165,7 @@ namespace EndlessCarDriving.UI
             }
 
             if (summaryDistanceText != null)
-                summaryDistanceText.text = $"{distKm:0.0} KM";
+                summaryDistanceText.text = $"{GameSettings.Distance(distKm):0.0} {GameSettings.DistanceUnit}";
 
             if (summaryNearMissesText != null)
                 summaryNearMissesText.text = nearMisses.ToString("N0");
@@ -175,10 +177,10 @@ namespace EndlessCarDriving.UI
             }
 
             if (summaryTopSpeedText != null)
-                summaryTopSpeedText.text = $"{Mathf.RoundToInt(topSpd)} KM/H";
+                summaryTopSpeedText.text = $"{Mathf.RoundToInt(GameSettings.Speed(topSpd))} {GameSettings.SpeedUnit}";
 
             if (summaryBestRunText != null)
-                summaryBestRunText.text = $"{bestKm:0.0} KM";
+                summaryBestRunText.text = $"{GameSettings.Distance(bestKm):0.0} {GameSettings.DistanceUnit}";
 
             // Right Wing: XP & REWARDS
             int level = manager != null ? manager.PlayerLevel : 1;
@@ -235,6 +237,11 @@ namespace EndlessCarDriving.UI
             }
             if (quest2DotImage != null)
                 quest2DotImage.color = q2Done ? new Color(0.96f, 0.78f, 0.30f, 1f) : new Color(0.32f, 0.88f, 1f, 1f);
+
+            var race = Race.RaceDirector.Instance;
+            if (manager == null || manager.GameMode != DriveGameMode.Race || race == null || race.Outcome == Race.RaceOutcome.None) return;
+            if (raceSkin == null) raceSkin = new RaceResultSkin(transform);
+            raceSkin.Apply(race, highScoreBadgeRoot, highScoreBadgeText);
         }
 
         private void ApplyXpBar(float levelProgress01)

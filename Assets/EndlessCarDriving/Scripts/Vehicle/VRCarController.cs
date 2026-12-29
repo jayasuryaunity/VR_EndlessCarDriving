@@ -14,7 +14,7 @@ namespace EndlessCarDriving.Vehicle
     /// VR steering wheel grab control, and live cluster + HUD telemetry.
     /// </summary>
     [RequireComponent(typeof(Rigidbody))]
-    public class VRCarController : MonoBehaviour
+    public class VRCarController : MonoBehaviour, IVehicleTelemetry
     {
         // Lexus LC 500 Direct-Shift 10-speed ratios indexed by gear + 1: [-1:R, 0:N/P, 1..10:Forward]
         private static readonly float[] GearRatios10 =
@@ -98,6 +98,9 @@ namespace EndlessCarDriving.Vehicle
         private ActiveStateTracker[] ctrlHandTrackers = new ActiveStateTracker[2];
 
         // Optional script-driven test input overrides for deterministic Play Mode physics verification
+        private bool manualGears;
+        private int runNumber;
+        private const float CoolDownBrakeShare = 0.2f;
         private bool overrideInputsActive;
         private float overrideThrottle;
         private float overrideBrake;
@@ -106,6 +109,11 @@ namespace EndlessCarDriving.Vehicle
         private bool prevLeftXHeld;
         private float nextAllowedPauseToggleTime = -10f;
 
+        /// <summary>What a race does with the car: hold it on the grid with a free throttle, or bring it to a stop after the finish.</summary>
+        public enum RaceHold { None, Grid, CoolDown }
+
+        public RaceHold Hold { get; set; }
+        public Vector3 StartPosition => startPosition;
         public float CurrentSpeedKmh { get; private set; }
         public float CurrentRpm => currentRpm;
         public float CurrentThrottle => currentThrottle;
@@ -192,11 +200,24 @@ namespace EndlessCarDriving.Vehicle
             gm = EndlessGameManager.Instance;
             cockpitUI = FindAnyObjectByType<HorizonSpatialStartUI>();
             if (gm != null) gm.OnGameStateChanged += HandleGameStateChanged;
+            manualGears = GameSettings.ManualGears;
+            GameSettings.Changed += HandleSettingsChanged;
         }
 
         private void OnDestroy()
         {
             if (gm != null) gm.OnGameStateChanged -= HandleGameStateChanged;
+            GameSettings.Changed -= HandleSettingsChanged;
+        }
+
+        // Gear mode changed in the pause menu: keep the gear, only change who shifts. Outside a run it counts from the next start.
+        private void HandleSettingsChanged()
+        {
+            if (manualGears == GameSettings.ManualGears) return;
+            manualGears = GameSettings.ManualGears;
+            if (gearShifter == null || gm == null || gm.CurrentState != GameState.Paused) return;
+            if (manualGears && gearShifter.IsAutoMode) gearShifter.SelectManualGear(gearShifter.CurrentGear);
+            else if (!manualGears && gearShifter.IsManualMode) gearShifter.SelectDriveAuto();
         }
 
         private void Update()
@@ -279,14 +300,29 @@ namespace EndlessCarDriving.Vehicle
 
             float dt = Time.fixedDeltaTime;
             ReadPedalAndNitroInputs(out float throttle, out float brake, out bool nitroBtn);
+            if (Hold == RaceHold.CoolDown)
+            {
+                throttle = 0f;
+                nitroBtn = false;
+                brake = Mathf.Max(brake, Mathf.Pow(CoolDownBrakeShare / GameSettings.BrakeSensitivity.Value, 1f / 1.5f));
+            }
             currentThrottle = throttle;
+
+            if (Hold == RaceHold.Grid)
+            {
+                ApplyParkHold();
+                nitroActive = false;
+                currentRpm = Mathf.MoveTowards(currentRpm, Mathf.Lerp(idleRpm, redlineRpm * 0.7f, throttle), 5800f * dt);
+                UpdateVisualWheels(dt);
+                return;
+            }
 
             float speedMult = gm != null ? gm.TopSpeedMultiplier : 1f;
             float accelMult = gm != null ? gm.AccelMultiplier : 1f;
             float handleMult = gm != null ? gm.HandlingMultiplier : 1f;
 
             // 1. Steering angle with progressive high-speed stability curve
-            float steerNorm = steeringWheel != null ? steeringWheel.SteerNormalized : 0f;
+            float steerNorm = steeringWheel != null ? Mathf.Clamp(steeringWheel.SteerNormalized * GameSettings.SteeringSensitivity.Value, -1f, 1f) : 0f;
             float signedSpeedKmh = Vector3.Dot(carRb.linearVelocity, transform.forward) * 3.6f;
             float highSpeedDamp = Mathf.Lerp(1.0f, 0.55f, Mathf.Clamp01(Mathf.Abs(signedSpeedKmh) / 230f));
             float steerAngle = steerNorm * maxFrontSteerAngle * highSpeedDamp * Mathf.Clamp(handleMult, 0.85f, 1.25f);
@@ -361,7 +397,7 @@ namespace EndlessCarDriving.Vehicle
             {
                 float targetNeutralRpm = Mathf.Lerp(idleRpm, redlineRpm * 0.94f, throttle);
                 currentRpm = Mathf.MoveTowards(currentRpm, targetNeutralRpm, (throttle > 0.05f ? 5800f : 2700f) * dt);
-                SetAllWheelTorques(0f, brake * maxBrakeTorqueNm + 8f);
+                SetAllWheelTorques(0f, GameSettings.BrakeShare(brake) * maxBrakeTorqueNm + 8f);
             }
             else
             {
@@ -376,7 +412,7 @@ namespace EndlessCarDriving.Vehicle
                 float torqueCurve = 0.66f + 0.34f * Mathf.Sin(Mathf.Clamp01((rpmNorm - 0.14f) / 0.80f) * Mathf.PI);
 
                 float driveTorquePerWheel = 0f;
-                float totalBrakeTorque = brake * maxBrakeTorqueNm;
+                float totalBrakeTorque = GameSettings.BrakeShare(brake) * maxBrakeTorqueNm;
 
                 if (overGearLimit || shiftCutting)
                 {
@@ -442,14 +478,16 @@ namespace EndlessCarDriving.Vehicle
 
         private void HandleGameStateChanged(GameState newState)
         {
-            if (newState == GameState.Playing && lastKnownState != GameState.Paused)
+            if (newState == GameState.Playing && gm.RunNumber != runNumber)
             {
+                runNumber = gm.RunNumber;
                 if (lastKnownState != GameState.Menu)
                     ResetVehicleForNewRun();
                 else
                     ResetVelocitiesAndHoldClearForLaunch();
-                // Start every run in Drive Auto (D) so W / Right Trigger immediately accelerates forward.
-                gearShifter?.SelectDriveAuto();
+                // Start every run in gear (D, or M1 when the player chose manual gears) so the gas trigger drives off at once.
+                if (GameSettings.ManualGears) gearShifter?.SelectManualGear(1);
+                else gearShifter?.SelectDriveAuto();
                 SetAllWheelTorques(0f, 0f);
                 carRb?.WakeUp();
             }
@@ -627,6 +665,8 @@ namespace EndlessCarDriving.Vehicle
 #if ENABLE_INPUT_SYSTEM
             ReadInputSystemXRTriggers(ref throttle, ref brake);
 #endif
+
+            if (GameSettings.GasHand.Value == 0) (throttle, brake) = (brake, throttle);
 
             throttle = ApplyTriggerDeadzone(throttle, 0.08f);
             brake = ApplyTriggerDeadzone(brake, 0.18f);
@@ -916,9 +956,19 @@ namespace EndlessCarDriving.Vehicle
             visualsCached = true;
         }
 
+        /// <summary>The mirrored car model has its left wheels on the right, so they follow the other colliders.</summary>
+        public void SwapVisualWheelSides()
+        {
+            for (int i = 0; i < 4; i += 2)
+            {
+                (visualWheels[i], visualWheels[i + 1]) = (visualWheels[i + 1], visualWheels[i]);
+                (visualCalipers[i], visualCalipers[i + 1]) = (visualCalipers[i + 1], visualCalipers[i]);
+            }
+        }
+
         private static void PulseNitroHaptic()
         {
-            OVRInput.SetControllerVibration(0.8f, 0.25f, OVRInput.Controller.RTouch);
+            GameSettings.Vibrate(0.8f, 0.25f, OVRInput.Controller.RTouch);
         }
     }
 }

@@ -34,6 +34,7 @@ namespace EndlessCarDriving.Vehicle
 
         private MeshRenderer lines, glow;
         private bool on;
+        private bool mirrored;
         private float progress; // 0 = off, 1 = fully on
 
 #if UNITY_EDITOR
@@ -45,6 +46,15 @@ namespace EndlessCarDriving.Vehicle
 #endif
 
         public void SetOn(bool value) => on = value;
+
+        /// <summary>Right-hand drive: the baked lines and light follow the mirrored car model.</summary>
+        public void SetMirrored(bool value)
+        {
+            mirrored = value;
+            var scale = new Vector3(value ? -1f : 1f, 1f, 1f);
+            if (lines != null) lines.transform.localScale = scale;
+            if (glow != null) glow.transform.localScale = scale;
+        }
 
         private void OnEnable()
         {
@@ -106,10 +116,11 @@ namespace EndlessCarDriving.Vehicle
         private void PlaceVolume(ScriptableRenderContext context, List<Camera> cameras)
         {
             if (progress <= 0f) return;
-            Matrix4x4 toCar = transform.worldToLocalMatrix;
+            Matrix4x4 mirror = Matrix4x4.Scale(new Vector3(mirrored ? -1f : 1f, 1f, 1f));
+            Matrix4x4 toCar = mirror * transform.worldToLocalMatrix;
             var s = new Vector3(1f / volumeSize.x, 1f / volumeSize.y, 1f / volumeSize.z);
             Shader.SetGlobalMatrix(ToVolumeId, Matrix4x4.Scale(s) * Matrix4x4.Translate(-volumeMin) * toCar);
-            Shader.SetGlobalMatrix(ToWorldId, transform.localToWorldMatrix);
+            Shader.SetGlobalMatrix(ToWorldId, transform.localToWorldMatrix * mirror);
         }
     }
 }

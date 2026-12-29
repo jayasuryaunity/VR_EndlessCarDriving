@@ -49,6 +49,7 @@ namespace EndlessCarDriving.Vehicle
         private int lastMinute = -1;
         private int lastSpeedInt = -1;
         private int lastDistTenths = -1;
+        private int shownUnits;
         private int lastNextBucket = -1;
         private string lastZoneLabel;
         private string lastLandmarkLabel;
@@ -179,27 +180,33 @@ namespace EndlessCarDriving.Vehicle
 
         private void UpdateCornerReadouts()
         {
+            int units = GameSettings.SpeedUnits.Value * 2 + GameSettings.DistanceUnits.Value;
+            if (units != shownUnits)
+            {
+                shownUnits = units;
+                lastMinute = lastDistTenths = -1;
+            }
             DateTime now = DateTime.Now;
             int min = now.Hour * 60 + now.Minute;
-            int speedInt = carController != null ? Mathf.RoundToInt(carController.CurrentSpeedKmh) : 0;
+            int speedInt = carController != null ? Mathf.RoundToInt(GameSettings.Speed(carController.CurrentSpeedKmh)) : 0;
             if (min != lastMinute || speedInt != lastSpeedInt)
             {
                 lastMinute = min;
                 lastSpeedInt = speedInt;
                 if (topLeftMainText != null)
-                    topLeftMainText.text = $"{now.Hour:00}:{now.Minute:00}  •  {speedInt} KM/H";
+                    topLeftMainText.text = $"{now.Hour:00}:{now.Minute:00}  •  {speedInt} {GameSettings.SpeedUnit}";
             }
 
             if (topLeftSubText != null && !string.IsNullOrEmpty(lastZoneLabel) && topLeftSubText.text != lastZoneLabel)
                 topLeftSubText.text = lastZoneLabel;
 
-            float distKm = gm != null ? gm.DistanceKm : 0f;
+            float distKm = gm != null ? GameSettings.Distance(gm.DistanceKm) : 0f;
             int distTenths = Mathf.RoundToInt(distKm * 10f);
             if (distTenths != lastDistTenths)
             {
                 lastDistTenths = distTenths;
                 if (topRightMainText != null)
-                    topRightMainText.text = $"{distKm:0.0} KM";
+                    topRightMainText.text = $"{distKm:0.0} {GameSettings.DistanceUnit}";
             }
 
             if (topRightSubText != null && !string.IsNullOrEmpty(lastLandmarkLabel) && topRightSubText.text != lastLandmarkLabel)

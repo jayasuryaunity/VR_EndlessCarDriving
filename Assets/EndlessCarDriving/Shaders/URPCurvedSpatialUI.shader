@@ -77,11 +77,23 @@ Shader "EndlessCarDriving/URPCurvedSpatialUI"
                 return OUT;
             }
 
+            // The panel textures hold about 2.5 texels per headset pixel, so one trilinear tap reads a blurred mip.
+            // Four taps on a rotated grid, each one mip sharper, cover the same pixel: crisp text without shimmer.
+            half4 SampleUI(float2 uv)
+            {
+                float2 dx = ddx(uv);
+                float2 dy = ddy(uv);
+                half4 c = SAMPLE_TEXTURE2D_BIAS(_MainTex, sampler_MainTex, uv + dx * 0.125 + dy * 0.375, -1.0);
+                c += SAMPLE_TEXTURE2D_BIAS(_MainTex, sampler_MainTex, uv - dx * 0.125 - dy * 0.375, -1.0);
+                c += SAMPLE_TEXTURE2D_BIAS(_MainTex, sampler_MainTex, uv + dx * 0.375 - dy * 0.125, -1.0);
+                c += SAMPLE_TEXTURE2D_BIAS(_MainTex, sampler_MainTex, uv - dx * 0.375 + dy * 0.125, -1.0);
+                return c * 0.25h;
+            }
+
             half4 frag(Varyings IN) : SV_Target
             {
                 UNITY_SETUP_STEREO_EYE_INDEX_POST_VERTEX(IN);
-                // Trilinear mipmaps + slight positive mip bias stop 1px curved UI typography & icons from shimmering in VR
-                half4 ui = SAMPLE_TEXTURE2D_BIAS(_MainTex, sampler_MainTex, IN.uv, 0.12);
+                half4 ui = SampleUI(IN.uv);
 
                 // Pure transparent mode (e.g., CenterMode) renders ONLY the UI elements cleanly
                 if (_EdgeGlowColor.a < 0.01h && _GlassTint.a < 0.01h)

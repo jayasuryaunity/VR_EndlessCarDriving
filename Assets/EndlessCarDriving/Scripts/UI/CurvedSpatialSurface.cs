@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using Oculus.Interaction.Surfaces;
 
@@ -32,6 +33,9 @@ namespace EndlessCarDriving.UI
         [SerializeField] private CurvedSpatialPanel panel;
         private BackingCylinderSurface backingSurface;
         private Renderer cachedRenderer;
+
+        /// <summary>Optional shape of the panel in its UV space: rays pass through where it returns false.</summary>
+        public Func<Vector2, bool> HitShape { get; set; }
 
         public Transform Transform => panel != null ? panel.transform : transform;
 
@@ -165,6 +169,8 @@ namespace EndlessCarDriving.UI
                 if (Vector3.Dot(dirL, nL) >= 0f) continue;
 
                 if (clampedToPatch && (Mathf.Abs(ang) > halfRad || Mathf.Abs(pL.y) > halfH))
+                    continue;
+                if (clampedToPatch && HitShape != null && !HitShape(new Vector2(0.5f + ang / (2f * halfRad), 0.5f + pL.y / (2f * halfH))))
                     continue;
 
                 chosenT = t;

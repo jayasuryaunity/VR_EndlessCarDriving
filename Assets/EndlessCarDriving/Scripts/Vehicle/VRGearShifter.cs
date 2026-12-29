@@ -457,8 +457,8 @@ namespace EndlessCarDriving.Vehicle
             if (hapticClearTime > 0f && Time.unscaledTime >= hapticClearTime)
             {
                 hapticClearTime = 0f;
-                OVRInput.SetControllerVibration(0f, 0f, OVRInput.Controller.LTouch);
-                OVRInput.SetControllerVibration(0f, 0f, OVRInput.Controller.RTouch);
+                Core.GameSettings.Vibrate(0f, 0f, OVRInput.Controller.LTouch);
+                Core.GameSettings.Vibrate(0f, 0f, OVRInput.Controller.RTouch);
             }
 
             if (Mathf.Abs(lexusSeqVisualOffsetZ) > 0.0005f)
@@ -989,8 +989,9 @@ namespace EndlessCarDriving.Vehicle
             }
 
             // Left Controller Y = Steering Paddle Upshift (Left X is dedicated to Pause Menu)
-            if (OVRInput.GetDown(OVRInput.RawButton.Y, OVRInput.Controller.Touch) ||
-                OVRInput.GetDown(OVRInput.RawButton.Y, OVRInput.Controller.LTouch))
+            if (Core.GameSettings.YButton.Value == 0 &&
+                (OVRInput.GetDown(OVRInput.RawButton.Y, OVRInput.Controller.Touch) ||
+                 OVRInput.GetDown(OVRInput.RawButton.Y, OVRInput.Controller.LTouch)))
                 PulsePaddleShift(+1);
         }
 
@@ -1159,7 +1160,7 @@ namespace EndlessCarDriving.Vehicle
 
         private void TriggerHaptic(OVRInput.Controller ctrl, float strength, float duration)
         {
-            OVRInput.SetControllerVibration(0.6f, strength, ctrl);
+            Core.GameSettings.Vibrate(0.6f, strength, ctrl);
             hapticClearTime = Time.unscaledTime + duration;
         }
     }

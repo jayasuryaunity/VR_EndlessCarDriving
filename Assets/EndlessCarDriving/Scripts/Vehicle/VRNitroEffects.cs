@@ -1,3 +1,4 @@
+using EndlessCarDriving.Core;
 using UnityEngine;
 using UnityEngine.Rendering;
 using UnityEngine.Rendering.Universal;
@@ -54,6 +55,8 @@ namespace EndlessCarDriving.Vehicle
             new Vector3( 0.86f, 1.15f, -2.96f)  // Right rear spoiler wingtip
         };
 
+        private IVehicleTelemetry car;
+        private bool driverView; // the player sits in this car; the rival of a race has only what shows from outside
         private Transform[] outerFlamePlumes;
         private Transform[] innerFlameCores;
         private Transform[] shockRings;
@@ -99,7 +102,9 @@ namespace EndlessCarDriving.Vehicle
         private void Awake()
         {
             if (carController == null) carController = GetComponent<VRCarController>();
-            if (eyeAnchor == null)
+            driverView = carController != null;
+            car = driverView ? carController : GetComponent<IVehicleTelemetry>();
+            if (driverView && eyeAnchor == null)
             {
                 var ce = transform.Find("Player/TrackingSpace/CenterEyeAnchor");
                 if (ce != null) eyeAnchor = ce;
@@ -114,7 +119,7 @@ namespace EndlessCarDriving.Vehicle
                     hasEyeFov = true;
                 }
             }
-            if (globalVolume == null) globalVolume = FindAnyObjectByType<Volume>();
+            if (driverView && globalVolume == null) globalVolume = FindAnyObjectByType<Volume>();
 
             EnsureMaterials();
             EnsureExhaustAndSpeedRig();
@@ -148,8 +153,8 @@ namespace EndlessCarDriving.Vehicle
 
         private void Update()
         {
-            bool boosting = carController != null && carController.IsNitroActive;
-            float speedKmh = carController != null ? Mathf.Abs(carController.CurrentSpeedKmh) : 0f;
+            bool boosting = car != null && car.IsNitroActive;
+            float speedKmh = car != null ? Mathf.Abs(car.CurrentSpeedKmh) : 0f;
             float dt = Mathf.Max(Time.deltaTime, 0.0001f);
 
             if (boosting && !prevBoosting)
@@ -180,9 +185,12 @@ namespace EndlessCarDriving.Vehicle
 
             // 4. Mirror & Spoiler Carbon-Wingtip Aerodynamic Vortex Ribbons
             UpdateAeroRibbons(speedKmh, boosting);
+            if (!driverView) return;
 
             // 5. Peripheral 3D Speed-Warp Tunnel + Peripheral Wind Streaks + Desktop FOV Kick
-            UpdateSpeedWarp(speedBlend, boosting);
+            // Full-screen motion blur costs too much on Quest, so the option streaks the edges of the view instead
+            bool edgeBlur = GameSettings.MotionBlur.Value == 1;
+            UpdateSpeedWarp(edgeBlur ? Mathf.Clamp01(speedBlend * 2.2f) : speedBlend, edgeBlur ? speedBlend * 0.6f : 0f);
 
             // 6. VR-Safe Post-Processing Velocity Focus (only engage ChromaticAberration while boosting to save GPU bandwidth)
             if (chromAb != null)
@@ -301,22 +309,23 @@ namespace EndlessCarDriving.Vehicle
             }
         }
 
-        private void UpdateSpeedWarp(float speedNorm, bool boosting)
+        private void UpdateSpeedWarp(float speedNorm, float minimumBoost)
         {
+            float boost = Mathf.Max(boostBlend, minimumBoost);
             if (speedWarpMat != null)
             {
                 speedWarpMat.SetFloat(ShaderIdSpeedNorm, speedNorm);
-                speedWarpMat.SetFloat(ShaderIdBoost, boostBlend);
+                speedWarpMat.SetFloat(ShaderIdBoost, boost);
             }
             if (speedWarpRenderer != null)
             {
-                bool active = speedNorm > 0.04f || boostBlend > 0.02f;
+                bool active = speedNorm > 0.04f || boost > 0.02f;
                 if (speedWarpRenderer.enabled != active) speedWarpRenderer.enabled = active;
             }
 
-            float streakRate = speedNorm * 18f + boostBlend * 56f;
-            float streakSpeed = Mathf.Lerp(18f, 52f, Mathf.Max(speedNorm * 0.7f, boostBlend));
-            Color streakCol = Color.Lerp(new Color(0.75f, 0.93f, 1f, 0.24f), new Color(0.28f, 0.90f, 1f, 0.58f), boostBlend);
+            float streakRate = speedNorm * 18f + boost * 56f;
+            float streakSpeed = Mathf.Lerp(18f, 52f, Mathf.Max(speedNorm * 0.7f, boost));
+            Color streakCol = Color.Lerp(new Color(0.75f, 0.93f, 1f, 0.24f), new Color(0.28f, 0.90f, 1f, 0.58f), boost);
             UpdateStreakEmitter(windStreakParticles, streakRate, streakSpeed, streakCol);
             UpdateStreakEmitter(windStreakParticlesRight, streakRate, streakSpeed, streakCol);
         }
@@ -441,6 +450,8 @@ namespace EndlessCarDriving.Vehicle
             aeroRibbons = new TrailRenderer[AeroRibbonLocalOffsets.Length];
             for (int i = 0; i < AeroRibbonLocalOffsets.Length; i++)
                 aeroRibbons[i] = CreateAeroTrail(fxRoot, $"AeroVortexTrail_{i}", AeroRibbonLocalOffsets[i]);
+
+            if (!driverView) return;
 
             // 5. Peripheral 3D Speed-Warp Tunnel + Strictly Side-Wing Peripheral Wind Streaks
             var warpT = CreateMeshChild(fxRoot, "SpeedWarpTunnelMesh", new Vector3(0f, 1.15f, 1.0f), Quaternion.identity, speedTunnelMesh, speedWarpMat, false);

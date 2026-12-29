@@ -21,7 +21,7 @@ namespace EndlessCarDriving.EditorTools
         private const string MeshPath = "Assets/EndlessCarDriving/Meshes/Car/CockpitVisibility.asset";
         private const string ShadowBackPath = "Assets/EndlessCarDriving/Materials/Mat_CockpitShadow_CullBack.mat";
         private const string ShadowOffPath = "Assets/EndlessCarDriving/Materials/Mat_CockpitShadow_CullOff.mat";
-        private const int Size = 1024;
+        internal const int Size = 1024;
         private const int LightViews = 260;
 
         // Head volume around the seated eye position, in car space
@@ -36,7 +36,7 @@ namespace EndlessCarDriving.EditorTools
             "Fade", "Crash", "Wiper", "Canvas", "UI", "Object_295", "Object_244", "Object_338"
         };
 
-        private sealed class Part
+        internal sealed class Part
         {
             public MeshRenderer renderer;
             public Mesh mesh;
@@ -46,7 +46,7 @@ namespace EndlessCarDriving.EditorTools
             public BitArrayLite seen, lit;
         }
 
-        private sealed class BitArrayLite
+        internal sealed class BitArrayLite
         {
             private readonly bool[] bits;
             public BitArrayLite(int n) { bits = new bool[n]; }
@@ -228,7 +228,7 @@ namespace EndlessCarDriving.EditorTools
             return list;
         }
 
-        private static Texture2D readback;
+        internal static Texture2D readback;
 
         private static IEnumerator<float> RenderViews(Transform root, List<Part> parts, List<Part> idToPart)
         {
@@ -292,10 +292,10 @@ namespace EndlessCarDriving.EditorTools
             }
         }
 
-        private static Matrix4x4 View(Vector3 pos, Quaternion rot) =>
+        internal static Matrix4x4 View(Vector3 pos, Quaternion rot) =>
             Matrix4x4.Scale(new Vector3(1f, 1f, -1f)) * Matrix4x4.TRS(pos, rot, Vector3.one).inverse;
 
-        private static void Draw(CommandBuffer cmd, RenderTexture rt, Material mat, Matrix4x4 view, Matrix4x4 proj, List<Part> parts, System.Func<Part, bool> pick, bool clearDepth)
+        internal static void Draw(CommandBuffer cmd, RenderTexture rt, Material mat, Matrix4x4 view, Matrix4x4 proj, List<Part> parts, System.Func<Part, bool> pick, bool clearDepth)
         {
             cmd.Clear();
             cmd.SetRenderTarget(rt);
@@ -310,7 +310,7 @@ namespace EndlessCarDriving.EditorTools
             Graphics.ExecuteCommandBuffer(cmd);
         }
 
-        private static void Read(RenderTexture rt, List<Part> idToPart, System.Action<Part, int> mark)
+        internal static void Read(RenderTexture rt, List<Part> idToPart, System.Action<Part, int> mark)
         {
             RenderTexture before = RenderTexture.active;
             RenderTexture.active = rt;
@@ -331,7 +331,7 @@ namespace EndlessCarDriving.EditorTools
         }
 
         // Adds every triangle that touches a kept one, so nothing thinner than a pixel leaves a hole
-        private static void Grow(Mesh mesh, BitArrayLite keep)
+        internal static void Grow(Mesh mesh, BitArrayLite keep)
         {
             if (keep.Count == 0) return;
             int[] tri = mesh.triangles;
@@ -351,7 +351,7 @@ namespace EndlessCarDriving.EditorTools
                 if (touched[id[tri[t * 3]]] || touched[id[tri[t * 3 + 1]]] || touched[id[tri[t * 3 + 2]]]) keep[t] = true;
         }
 
-        private static Mesh Combine(IEnumerable<(Part part, BitArrayLite keep)> items, Transform space, bool attributes)
+        internal static Mesh Combine(IEnumerable<(Part part, BitArrayLite keep)> items, Transform space, bool attributes)
         {
             var temp = new List<Mesh>();
             var combine = new List<CombineInstance>();
@@ -403,7 +403,7 @@ namespace EndlessCarDriving.EditorTools
             return m;
         }
 
-        private static Mesh DecimateShadowMesh(Mesh src, float cellLocal)
+        internal static Mesh DecimateShadowMesh(Mesh src, float cellLocal)
         {
             Vector3[] v = src.vertices;
             var map = new Dictionary<(int, int, int), int>(v.Length / 2 + 1);

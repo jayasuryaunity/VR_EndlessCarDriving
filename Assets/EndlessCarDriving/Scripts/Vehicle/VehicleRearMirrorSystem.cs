@@ -137,6 +137,18 @@ namespace EndlessCarDriving.Vehicle
             }
         }
 
+        /// <summary>The car model was mirrored, so the left and right mirror glass changed places.</summary>
+        public void SwapSides()
+        {
+            if (!initialized) return;
+            ReleaseMirrorResources();
+            (leftMirrorRenderer, rightMirrorRenderer) = (rightMirrorRenderer, leftMirrorRenderer);
+            SetupAllMirrors();
+            initialSnapRendered = false;
+            initialSnapFramesRemaining = 2;
+            if (gm != null) HandleTimeOfDayChanged(gm.TimeOfDay);
+        }
+
         private void SetupAllMirrors()
         {
             if (initialized) return;
@@ -250,7 +262,8 @@ namespace EndlessCarDriving.Vehicle
             uac.stopNaN = false;
             uac.antialiasing = AntialiasingMode.None;
 
-            rt = new RenderTexture(width, height, 16, RenderTextureFormat.Default);
+            // 16-bit depth is ~30 cm coarse at the far end of the mirror view, which made road markings and trims flicker
+            rt = new RenderTexture(width, height, 24, RenderTextureFormat.Default);
             rt.name = $"RT_{camName}";
             rt.filterMode = FilterMode.Bilinear;
             rt.wrapMode = TextureWrapMode.Clamp;
@@ -304,8 +317,9 @@ namespace EndlessCarDriving.Vehicle
             }
 
             // Render at most 1 mirror per frame across a 6-frame cycle (Center 24 Hz, Left/Right 12 Hz at 72 FPS)
-            int m = Time.frameCount % 6;
-            SetMirrorCamerasEnabled(m == 0 || m == 3, m == 1, m == 4);
+            // ECO doubles the cycle, so every mirror refreshes half as often
+            int m = Time.frameCount % (GameSettings.Mirrors.Value == 0 ? 12 : 6);
+            SetMirrorCamerasEnabled(m == 0 || m == 3 && GameSettings.Mirrors.Value == 1 || m == 6, m == 1, m == 4);
         }
 
         private void SetMirrorCamerasEnabled(bool centerOn, bool leftOn, bool rightOn)

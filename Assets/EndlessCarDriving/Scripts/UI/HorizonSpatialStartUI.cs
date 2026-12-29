@@ -88,11 +88,18 @@ namespace EndlessCarDriving.UI
         private static readonly int HudRpmNormId = Shader.PropertyToID("_RpmNorm");
 
         private EndlessGameManager gm;
+        private HorizonSettingsMenuUI settingsMenu;
+        private ModeCarouselUI modes;
+        private TMP_Text speedUnitText;
         private bool hasStarted;
         private Material hudNitroRuntimeMat;
         private Material hudPillarRpmRuntimeMat;
         private Material hudCanopyBrowRuntimeMat;
         private Material hudGearBracketRuntimeMat;
+        private const float HudTextInterval = 0.1f; // every text change rebuilds the HUD canvas, so not on every frame
+        private float nextHudTextRefresh;
+        private int shownSpeed = -1;
+        private int shownNitroPercent = -1;
         private float hudPrevNitro = 1f;
         private float hudDisplayedNitro = 1f;
         private float hudBoostBlend;
@@ -108,8 +115,19 @@ namespace EndlessCarDriving.UI
             if (panoramicPauseUI == null)
                 panoramicPauseUI = GetComponentInChildren<HorizonSpatialPauseUI>(true);
             AutoResolveHudReferences();
+            if (GetComponentInParent<Vehicle.DriverComfortRig>() == null)
+                GetComponentInParent<Vehicle.VRCarController>()?.gameObject.AddComponent<Vehicle.DriverComfortRig>();
+            GameSettings.Changed += HandleSettingsChanged;
 
             gm = EndlessGameManager.Instance;
+            if (panoramicMenuRoot != null && gm != null)
+            {
+                var style = startRunButton.transform.Find("Label").GetComponent<TMP_Text>();
+                modes = ModeCarouselUI.Create(gm, panoramicMenuRoot.transform, endlessModeButton, timeAttackModeButton, chaseModeButton, style);
+                settingsMenu = gameObject.AddComponent<HorizonSettingsMenuUI>();
+                settingsMenu.SetupForStartMenu(panoramicMenuRoot.transform, startRunButton, modes.gameObject);
+                if (windshieldHudRoot != null) RaceHudUI.Create(windshieldHudRoot.transform, style);
+            }
             if (gm != null)
             {
                 gm.OnGameStateChanged += HandleGameStateChanged;
@@ -121,9 +139,9 @@ namespace EndlessCarDriving.UI
             }
 
             if (startRunButton != null) startRunButton.onClick.AddListener(() => gm?.StartDrive());
-            if (endlessModeButton != null) endlessModeButton.onClick.AddListener(() => gm?.SetGameMode(DriveGameMode.Endless));
-            if (timeAttackModeButton != null) timeAttackModeButton.onClick.AddListener(() => gm?.SetGameMode(DriveGameMode.TimeAttack));
-            if (chaseModeButton != null) chaseModeButton.onClick.AddListener(() => gm?.SetGameMode(DriveGameMode.Chase));
+            if (endlessModeButton != null) endlessModeButton.onClick.AddListener(() => ChooseMode(DriveGameMode.Endless));
+            if (timeAttackModeButton != null) timeAttackModeButton.onClick.AddListener(() => ChooseMode(DriveGameMode.TimeAttack));
+            if (chaseModeButton != null) chaseModeButton.onClick.AddListener(() => ChooseMode(DriveGameMode.Chase));
 
             if (timeOfDayButton != null) timeOfDayButton.onClick.AddListener(() => gm?.CycleTimeOfDay());
             if (trafficDensityButton != null) trafficDensityButton.onClick.AddListener(() => gm?.CycleTrafficDensity());
@@ -179,7 +197,15 @@ namespace EndlessCarDriving.UI
                 hudGearBracketRuntimeMat = new Material(gearBracketImage.material);
                 gearBracketImage.material = hudGearBracketRuntimeMat;
             }
+            HandleSettingsChanged();
             hasStarted = true;
+        }
+
+        private void HandleSettingsChanged()
+        {
+            shownSpeed = -1;
+            if (speedUnitText != null) speedUnitText.text = GameSettings.SpeedUnit;
+            RefreshLeftWingProgression();
         }
 
         private void AutoResolveHudReferences()
@@ -189,6 +215,7 @@ namespace EndlessCarDriving.UI
             if (windshieldHudRoot == null) return;
 
             Transform root = windshieldHudRoot.transform;
+            speedUnitText = FindChildComponent<TMP_Text>(root, "SpeedUnit");
             if (nitroLiquidBar == null) nitroLiquidBar = FindChildComponent<Image>(root, "NitroLiquidBar");
             if (nitroCylinderIcon == null) nitroCylinderIcon = FindChildComponent<Image>(root, "NitroCylinderIcon");
             if (nitroPercentText == null) nitroPercentText = FindChildComponent<TMP_Text>(root, "NitroPercentVal");
@@ -207,6 +234,7 @@ namespace EndlessCarDriving.UI
 
         private void OnDestroy()
         {
+            GameSettings.Changed -= HandleSettingsChanged;
             if (hudNitroRuntimeMat != null) Destroy(hudNitroRuntimeMat);
             if (hudPillarRpmRuntimeMat != null) Destroy(hudPillarRpmRuntimeMat);
             if (hudCanopyBrowRuntimeMat != null) Destroy(hudCanopyBrowRuntimeMat);
@@ -226,6 +254,8 @@ namespace EndlessCarDriving.UI
         private void Update()
         {
             if (gm == null || gm.CurrentState != GameState.Playing) return;
+            if (Time.unscaledTime < nextHudTextRefresh) return;
+            nextHudTextRefresh = Time.unscaledTime + HudTextInterval;
 
             if (scoreText != null)
                 scoreText.text = Mathf.FloorToInt(gm.Score).ToString("N0");
@@ -233,8 +263,8 @@ namespace EndlessCarDriving.UI
             if (distanceText != null)
             {
                 distanceText.text = gm.GameMode == DriveGameMode.TimeAttack
-                    ? $"•  {gm.DistanceKm:0.0} KM  •  {Mathf.CeilToInt(gm.ModeTimeRemaining)}S"
-                    : $"•  {gm.DistanceKm:0.0} KM";
+                    ? $"•  {GameSettings.Distance(gm.DistanceKm):0.0} {GameSettings.DistanceUnit}  •  {Mathf.CeilToInt(gm.ModeTimeRemaining)}S"
+                    : $"•  {GameSettings.Distance(gm.DistanceKm):0.0} {GameSettings.DistanceUnit}";
 
                 if (scoreText != null && distanceText.rectTransform.parent == scoreText.rectTransform.parent)
                 {
@@ -263,8 +293,12 @@ namespace EndlessCarDriving.UI
 
         public void UpdateTelemetry(float speedKmh, float nitroNormalized, string gearLabel, float rpmNormalized, bool showShiftHint, bool nitroActive = false)
         {
-            if (speedText != null)
-                speedText.text = Mathf.RoundToInt(Mathf.Abs(speedKmh)).ToString();
+            int speed = Mathf.RoundToInt(GameSettings.Speed(Mathf.Abs(speedKmh)));
+            if (speedText != null && speed != shownSpeed)
+            {
+                shownSpeed = speed;
+                speedText.text = speed.ToString();
+            }
 
             Color gearCol = gearLabel == "R"
                 ? new Color(1f, 0.36f, 0.28f, 1f)
@@ -344,7 +378,12 @@ namespace EndlessCarDriving.UI
 
             if (nitroPercentText != null)
             {
-                nitroPercentText.text = $"{Mathf.RoundToInt(hudDisplayedNitro * 100f)}%";
+                int percent = Mathf.RoundToInt(hudDisplayedNitro * 100f);
+                if (percent != shownNitroPercent)
+                {
+                    shownNitroPercent = percent;
+                    nitroPercentText.text = $"{percent}%";
+                }
                 nitroPercentText.color = nitroActive
                     ? new Color(0.55f, 0.97f, 1f, 1f)
                     : (hudFlowBlend > 0.15f ? new Color(0.38f, 0.96f, 0.88f, 1f) : new Color(0.92f, 0.97f, 1f, 1f));
@@ -430,7 +469,7 @@ namespace EndlessCarDriving.UI
             ApplySegmentBar(xpSegmentImages, gm.LevelProgress01);
 
             if (bestRecordText != null)
-                bestRecordText.text = $"Best: {gm.BestDistanceKm:0.0} KM";
+                bestRecordText.text = $"Best: {GameSettings.Distance(gm.BestDistanceKm):0.0} {GameSettings.DistanceUnit}";
         }
 
         private void HandleTimeOfDayChanged(TimeOfDayMode mode)
@@ -501,10 +540,18 @@ namespace EndlessCarDriving.UI
             if (!unlocked && glowFrame != null) glowFrame.SetActive(false);
         }
 
+        private void ChooseMode(DriveGameMode mode)
+        {
+            if (modes != null) modes.Choose(mode);
+            else gm?.SetGameMode(mode);
+        }
+
         private void HandleModeChanged(DriveGameMode mode)
         {
             bool taUnlocked = gm == null || gm.IsModeUnlocked(DriveGameMode.TimeAttack);
             bool chUnlocked = gm == null || gm.IsModeUnlocked(DriveGameMode.Chase);
+            foreach (var label in startRunButton.GetComponentsInChildren<TMP_Text>(true))
+                label.text = mode == DriveGameMode.Race ? "START RACE" : "START RUN";
             if (endlessGlowFrame != null) endlessGlowFrame.SetActive(mode == DriveGameMode.Endless);
             if (timeAttackGlowFrame != null) timeAttackGlowFrame.SetActive(taUnlocked && mode == DriveGameMode.TimeAttack);
             if (chaseGlowFrame != null) chaseGlowFrame.SetActive(chUnlocked && mode == DriveGameMode.Chase);
@@ -519,6 +566,7 @@ namespace EndlessCarDriving.UI
                     EventSystem.current.SetSelectedGameObject(null);
             }
 
+            if (state != GameState.Menu && settingsMenu != null) settingsMenu.CloseNow();
             if (panoramicMenuRoot != null)
                 panoramicMenuRoot.SetActive(state == GameState.Menu);
 

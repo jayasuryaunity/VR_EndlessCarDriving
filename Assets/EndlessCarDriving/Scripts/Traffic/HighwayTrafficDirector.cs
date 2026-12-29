@@ -49,6 +49,15 @@ namespace EndlessCarDriving.Traffic
         public float PlayerHalfLength => playerHalfLength;
         public float PlayerSpeedKmh => playerController != null ? playerController.CurrentSpeedKmh : 0f;
 
+        /// <summary>The computer driver of a running race, or null.</summary>
+        public Race.RivalCar Rival { get; set; }
+
+        // A race starts on a clear road, has no cars pushing from behind and none parked on it
+        private const float RaceClearAheadM = 150f;
+        private const float RaceDensity = 0.8f;
+        private bool Racing => gm != null && gm.GameMode == DriveGameMode.Race && gm.CurrentState != GameState.Menu;
+        private int runNumber;
+
         private EndlessGameManager gm;
         private VRCarController playerController;
         private Transform poolRoot;
@@ -134,7 +143,7 @@ namespace EndlessCarDriving.Traffic
 
             RecycleAndMaintainPopulation(dt);
 
-            if (enableStoppedHazards && gm != null && gm.CurrentState == GameState.Playing && PlayerSpeedKmh > 30f && gm.DistanceKm > 0.05f)
+            if (enableStoppedHazards && !Racing && gm != null && gm.CurrentState == GameState.Playing && PlayerSpeedKmh > 30f && gm.DistanceKm > 0.05f)
             {
                 if (Time.time >= nextStoppedEventAt)
                 {
@@ -199,14 +208,17 @@ namespace EndlessCarDriving.Traffic
             int target = Mathf.RoundToInt(baseNormalTargetActive * densityMult + distBonus);
             if (gm != null && gm.CurrentState == GameState.Menu)
                 target = Mathf.Clamp(Mathf.RoundToInt(target * 0.72f), 8, 16);
+            else if (Racing)
+                target = Mathf.RoundToInt(target * RaceDensity);
             return Mathf.Clamp(target, 6, Mathf.Min(hardMaxActive, pooledAgents.Count));
         }
 
         private void HandleGameStateChanged(GameState newState)
         {
-            if (newState == GameState.Playing && lastGameState != GameState.Paused)
+            if (newState == GameState.Playing && gm.RunNumber != runNumber)
             {
-                if (lastGameState == GameState.Menu && activeVehicles.Count > 0)
+                runNumber = gm.RunNumber;
+                if (!Racing && lastGameState == GameState.Menu && activeVehicles.Count > 0)
                     PrepareTrafficForMenuToPlay();
                 else
                     ResetTrafficForNewRun();
@@ -263,7 +275,7 @@ namespace EndlessCarDriving.Traffic
                 ReturnToPool(activeVehicles[i]);
             activeVehicles.Clear();
 
-            float startMinZ = (gm != null && gm.CurrentState == GameState.Playing) ? minPlayAheadM : minMenuAheadM;
+            float startMinZ = (gm != null && gm.CurrentState == GameState.Playing) ? (Racing ? RaceClearAheadM : minPlayAheadM) : minMenuAheadM;
             PopulateInitialHorizon(startMinZ);
         }
 
@@ -273,6 +285,7 @@ namespace EndlessCarDriving.Traffic
             float pZ = GetPlayerZ();
 
             int rearTarget = Mathf.Clamp(Mathf.RoundToInt(target * rearTrafficFraction), 2, Mathf.Max(2, target / 3));
+            if (Racing) rearTarget = 0;
             int aheadTarget = Mathf.Max(1, target - rearTarget);
 
             // Spawn trailing/approaching vehicles behind player so center & side mirrors are lively from frame 1
@@ -332,6 +345,8 @@ namespace EndlessCarDriving.Traffic
                     rearCount++;
             }
             int desiredRear = Mathf.Clamp(Mathf.RoundToInt(target * rearTrafficFraction), 2, Mathf.Max(2, target / 3));
+
+            if (Racing) desiredRear = 0;
 
             int attempts = 0;
             while (activeVehicles.Count < target && standbyDeck.Count > 0 && attempts < 8)
@@ -471,6 +486,8 @@ namespace EndlessCarDriving.Traffic
                     return false;
             }
 
+            if (Rival != null && minZ < Rival.ZMax + 60f && maxZ > Rival.ZMin - 20f) return false;
+
             const float spawnHeadwayPad = 24f;
             for (int i = 0; i < activeVehicles.Count; i++)
             {
@@ -516,6 +533,10 @@ namespace EndlessCarDriving.Traffic
                 float pMax = playerZ + playerHalfLength + 12f;
                 if (reqMaxZ >= pMin && reqMinZ <= pMax) return false;
             }
+
+            if (Rival != null && Mathf.Abs(Rival.PosX - targetLaneX) < (Race.RivalCar.Width + requester.VehicleWidth) * 0.5f + 0.85f
+                && reqMaxZ >= Rival.ZMin - 18f - Mathf.Max(0f, (Rival.SpeedMs - reqSpeedMs) * 1.5f) && reqMinZ <= Rival.ZMax + 12f)
+                return false;
 
             // 3. Enforce Strict Compulsory Open-Lane Corridor invariant:
             // Must keep at least 1 open lane across [reqMinZ .. reqMaxZ] WITH both CurrentLane and TargetLane accounted for!

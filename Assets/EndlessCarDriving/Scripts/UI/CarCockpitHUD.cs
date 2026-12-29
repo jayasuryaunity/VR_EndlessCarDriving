@@ -92,7 +92,7 @@ namespace EndlessCarDriving.UI
                 scoreText.text = Mathf.FloorToInt(gm.Score).ToString("N0");
 
             if (distanceText != null)
-                distanceText.text = $"{gm.DistanceKm:0.0} KM";
+                distanceText.text = $"{GameSettings.Distance(gm.DistanceKm):0.0} {GameSettings.DistanceUnit}";
 
             if (nearMissText != null && nearMissBadge != null)
             {
@@ -106,7 +106,7 @@ namespace EndlessCarDriving.UI
         public void UpdateTelemetry(float speedKmh, float nitroNormalized)
         {
             if (speedText != null)
-                speedText.text = Mathf.RoundToInt(Mathf.Abs(speedKmh)).ToString();
+                speedText.text = Mathf.RoundToInt(GameSettings.Speed(Mathf.Abs(speedKmh))).ToString();
 
             if (nitroFillBar != null)
                 nitroFillBar.fillAmount = Mathf.Clamp01(nitroNormalized);

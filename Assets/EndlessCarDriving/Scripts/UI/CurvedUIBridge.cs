@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.EventSystems;
 using UnityEngine.UI;
@@ -30,7 +31,11 @@ namespace EndlessCarDriving.UI
         private float activeInteractionUntil;
         private Vector2 prevMousePos;
 
+        private static readonly List<CurvedUIBridge> ActiveBridges = new List<CurvedUIBridge>();
+
         public RenderTexture TargetRT => targetRT;
+        /// <summary>Panels with a higher order lie in front: they keep the pointer from the panels they cover.</summary>
+        public int Order { get; set; }
         public event Action<PointerEvent> WhenPointerEventRaised = delegate { };
 
         public void Initialize(Camera cam, Canvas canvas, GraphicRaycaster gr, CurvedSpatialPanel panel, RenderTexture rt, Transform vrPointer = null)
@@ -43,7 +48,15 @@ namespace EndlessCarDriving.UI
             targetRT = rt;
             rayOrigin = vrPointer;
             editRendered = false;
+            HideFromInputModule();
             RenderNow();
+        }
+
+        // The EventSystem's own input module would click the offscreen canvas at the mouse's screen pixel, on buttons that are
+        // not under the mouse at all. Disabled, the raycaster is out of its reach, and the dispatcher here can still use it.
+        private void HideFromInputModule()
+        {
+            if (Application.isPlaying && raycaster != null) raycaster.enabled = false;
         }
 
         public void RenderNow()
@@ -102,6 +115,8 @@ namespace EndlessCarDriving.UI
 
         private void OnEnable()
         {
+            ActiveBridges.Add(this);
+            HideFromInputModule();
             editRendered = false;
             nextScheduledRenderTime = 0f;
             activeInteractionUntil = Time.unscaledTime + 0.65f;
@@ -109,6 +124,7 @@ namespace EndlessCarDriving.UI
 
         private void OnDisable()
         {
+            ActiveBridges.Remove(this);
             dispatcher.ClearAll();
             if (laserLine != null) laserLine.enabled = false;
         }
@@ -137,6 +153,14 @@ namespace EndlessCarDriving.UI
             }
         }
 
+        // Meta interactors already pick the nearest panel; the mouse and the fallback ray test every panel on their own
+        private bool IsCovered(Ray ray)
+        {
+            foreach (var other in ActiveBridges)
+                if (other.Order > Order && other.spatialSurface != null && other.spatialSurface.Raycast(ray, out _, 10f)) return true;
+            return false;
+        }
+
         private void HandleDesktopAndFallbackPointers()
         {
             if (curvedPanel == null || raycaster == null || EventSystem.current == null || targetRT == null)
@@ -157,7 +181,7 @@ namespace EndlessCarDriving.UI
                 Ray mouseRay = Camera.main.ScreenPointToRay(mpos);
                 Vector2 uv = default;
                 bool hitPanel = spatialSurface.Raycast(mouseRay, out Oculus.Interaction.Surfaces.SurfaceHit hit, 10f)
-                    && spatialSurface.TryWorldPointToUV(hit.Point, out uv);
+                    && !IsCovered(mouseRay) && spatialSurface.TryWorldPointToUV(hit.Point, out uv);
                 Vector2 canvasPos = hitPanel
                     ? new Vector2(uv.x * targetRT.width, uv.y * targetRT.height)
                     : default;
@@ -174,7 +198,7 @@ namespace EndlessCarDriving.UI
                 Ray vrRay = new Ray(rayOrigin.position, rayOrigin.forward);
                 Vector2 vrUv = default;
                 bool hitVr = spatialSurface.Raycast(vrRay, out Oculus.Interaction.Surfaces.SurfaceHit vrHit, 10f)
-                    && spatialSurface.TryWorldPointToUV(vrHit.Point, out vrUv);
+                    && !IsCovered(vrRay) && spatialSurface.TryWorldPointToUV(vrHit.Point, out vrUv);
                 UpdateVRLaser(hitVr, vrRay.origin, vrHit.Point);
 
                 bool down = OVRInput.GetDown(OVRInput.Button.SecondaryIndexTrigger) || OVRInput.GetDown(OVRInput.Button.PrimaryIndexTrigger);

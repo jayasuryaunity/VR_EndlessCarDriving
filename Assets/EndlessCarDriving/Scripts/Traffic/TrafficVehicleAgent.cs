@@ -396,6 +396,17 @@ namespace EndlessCarDriving.Traffic
                     }
                 }
             }
+
+            var rival = director.Rival;
+            if (rival != null && rival.PosZ > PosZ && Mathf.Abs(rival.PosX - director.GetLaneX(lane)) < (Race.RivalCar.Width + vehicleWidth) * 0.5f + 0.45f)
+            {
+                float rivalGap = rival.ZMin - ZMax;
+                if (rivalGap < bestGap && rivalGap > -HalfLength)
+                {
+                    bestGap = rivalGap;
+                    bestSpeed = rival.SpeedMs;
+                }
+            }
         }
 
         private void UpdateLaneChangeState(

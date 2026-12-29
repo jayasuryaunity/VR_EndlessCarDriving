@@ -50,6 +50,8 @@ namespace EndlessCarDriving.Vehicle
         private static readonly int ShaderBoostActiveId = Shader.PropertyToID("_BoostActive");
         private static readonly int ShaderFlowDirId = Shader.PropertyToID("_FlowDir");
 
+        private const float TextInterval = 0.08f; // building all readout strings every frame caused garbage collection spikes
+        private float nextTextRefresh;
         private float displayedRpm = 720f;
         private float displayedNitro = 0.88f;
         private float prevNitroTarget = 0.88f;
@@ -96,6 +98,8 @@ namespace EndlessCarDriving.Vehicle
             gateSlotBoxes = gateBoxes;
             RefreshClusterVisuals(immediate: true);
         }
+
+        private GameObject mphLabel;
 
         private void Start()
         {
@@ -169,7 +173,7 @@ namespace EndlessCarDriving.Vehicle
                 needleTransform.localEulerAngles = new Vector3(0f, 0f, angleZ);
             }
 
-            bool isCrashed = gm != null && gm.CurrentState == GameState.GameOver;
+            bool isCrashed = gm != null && gm.CurrentState == GameState.GameOver && gm.RunEndedInCrash;
             if (bezelGlowOverlay != null)
             {
                 bool redZone = isCrashed || displayedRpm >= 6600f;
@@ -188,11 +192,18 @@ namespace EndlessCarDriving.Vehicle
 
             UpdateImpactAlertOverlay();
 
-            UpdateNitroTelemetry(immediate);
+            bool refreshText = immediate || Time.unscaledTime >= nextTextRefresh;
+            if (refreshText) nextTextRefresh = Time.unscaledTime + TextInterval;
+
+            UpdateNitroTelemetry(immediate, refreshText);
+            if (!refreshText) return;
 
             float spdKmh = carController != null ? Mathf.Abs(carController.CurrentSpeedKmh) : 0f;
             if (speedText != null)
-                speedText.text = Mathf.RoundToInt(spdKmh).ToString();
+            {
+                speedText.text = Mathf.RoundToInt(GameSettings.Speed(spdKmh)).ToString();
+                ShowMphLabel(GameSettings.SpeedUnits.Value == 1);
+            }
 
             var mode = gearShifter != null ? gearShifter.CurrentSelectorMode : VRGearShifter.SelectorMode.Neutral;
             int effGear = carController != null ? carController.EffectiveForwardGear : (gearShifter != null ? gearShifter.CurrentGear : 0);
@@ -260,17 +271,18 @@ namespace EndlessCarDriving.Vehicle
             }
 
             float runKm = gm != null ? gm.DistanceKm : 0f;
+            string distanceUnit = GameSettings.DistanceUnit.ToLowerInvariant();
             if (rangeValueText != null)
-                rangeValueText.text = $"{Mathf.Max(12, Mathf.RoundToInt(baseRangeKm - runKm))} km";
+                rangeValueText.text = $"{Mathf.RoundToInt(GameSettings.Distance(Mathf.Max(12f, baseRangeKm - runKm)))} {distanceUnit}";
 
             if (avgSpeedValueText != null)
             {
                 float avgKmh = activeDriveSeconds > 1.5f ? (runKm / (activeDriveSeconds / 3600f)) : 49f;
-                avgSpeedValueText.text = $"{Mathf.Clamp(Mathf.RoundToInt(avgKmh), 0, 320)} km/h";
+                avgSpeedValueText.text = $"{Mathf.RoundToInt(GameSettings.Speed(Mathf.Clamp(avgKmh, 0f, 320f)))} {GameSettings.SpeedUnit.ToLowerInvariant()}";
             }
 
             if (odoValueText != null)
-                odoValueText.text = $"{Mathf.RoundToInt(baseOdoKm + runKm)} km";
+                odoValueText.text = $"{Mathf.RoundToInt(GameSettings.Distance(baseOdoKm + runKm))} {distanceUnit}";
 
             if (clockText != null)
             {
@@ -280,12 +292,41 @@ namespace EndlessCarDriving.Vehicle
 
             if (outsideTempText != null && gm != null)
             {
-                outsideTempText.text = gm.TimeOfDay == TimeOfDayMode.Night ? "16°C"
-                    : (gm.TimeOfDay == TimeOfDayMode.Sunset ? "19°C" : "24°C");
+                outsideTempText.text = GameSettings.Temperature(gm.TimeOfDay == TimeOfDayMode.Night ? 16f
+                    : (gm.TimeOfDay == TimeOfDayMode.Sunset ? 19f : 24f));
             }
         }
 
-        private void UpdateNitroTelemetry(bool immediate)
+        // "km/h" is part of the gauge picture, so a small patch covers it while the speed is in miles
+        private void ShowMphLabel(bool show)
+        {
+            if (mphLabel == null)
+            {
+                if (!show) return;
+                mphLabel = new GameObject("MphLabel", typeof(RectTransform)) { layer = speedText.gameObject.layer };
+                var patch = (RectTransform)mphLabel.transform;
+                patch.SetParent(speedText.transform.parent, false);
+                patch.SetSiblingIndex(speedText.transform.GetSiblingIndex());
+                patch.anchoredPosition = new Vector2(speedText.rectTransform.anchoredPosition.x, 67f);
+                patch.sizeDelta = new Vector2(48f, 17f);
+                var cover = mphLabel.AddComponent<Image>();
+                cover.color = new Color32(14, 23, 39, 255);
+                cover.raycastTarget = false;
+
+                var label = Instantiate(speedText, patch, false);
+                label.name = "Label";
+                label.rectTransform.anchorMin = label.rectTransform.anchorMax = label.rectTransform.pivot = new Vector2(0.5f, 0.5f);
+                label.rectTransform.anchoredPosition = Vector2.zero;
+                label.rectTransform.sizeDelta = new Vector2(48f, 20f);
+                label.enableAutoSizing = false;
+                label.fontSize = 17f;
+                label.alignment = TextAlignmentOptions.Center;
+                label.text = "mph";
+            }
+            if (mphLabel.activeSelf != show) mphLabel.SetActive(show);
+        }
+
+        private void UpdateNitroTelemetry(bool immediate, bool refreshText)
         {
             float targetNitro = carController != null ? Mathf.Clamp01(carController.NitroNormalized) : 0.88f;
             bool isBoosting = carController != null && carController.IsNitroActive;
@@ -315,6 +356,11 @@ namespace EndlessCarDriving.Vehicle
                 nitroBarRuntimeMat.SetFloat(ShaderBoostActiveId, boostGlowBlend);
                 nitroBarRuntimeMat.SetFloat(ShaderFlowDirId, smoothedFlowDir);
             }
+
+            float rpmFactor = Mathf.Clamp01((displayedRpm - 720f) / 7200f);
+            float targetTemp = 84f + rpmFactor * 18f + (isBoosting ? 12f : 0f);
+            coreTempCelsius = immediate ? targetTemp : Mathf.Lerp(coreTempCelsius, targetTemp, dt * 0.7f);
+            if (!refreshText) return;
 
             if (nitroPercentText != null)
             {
@@ -350,17 +396,12 @@ namespace EndlessCarDriving.Vehicle
             }
 
             if (coreTempText != null)
-            {
-                float rpmFactor = Mathf.Clamp01((displayedRpm - 720f) / 7200f);
-                float targetTemp = 84f + rpmFactor * 18f + (isBoosting ? 12f : 0f);
-                coreTempCelsius = immediate ? targetTemp : Mathf.Lerp(coreTempCelsius, targetTemp, dt * 0.7f);
-                coreTempText.text = $"{Mathf.RoundToInt(coreTempCelsius)}°C";
-            }
+                coreTempText.text = GameSettings.Temperature(coreTempCelsius);
         }
 
         private void UpdateImpactAlertOverlay()
         {
-            bool isCrashed = gm != null && gm.CurrentState == GameState.GameOver;
+            bool isCrashed = gm != null && gm.CurrentState == GameState.GameOver && gm.RunEndedInCrash;
             if (isCrashed && impactAlertRoot == null && gearDigitText != null && gearDigitText.transform.parent != null)
                 BuildImpactAlertOverlay(gearDigitText.transform.parent as RectTransform);
 

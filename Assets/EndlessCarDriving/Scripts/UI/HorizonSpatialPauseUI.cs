@@ -61,13 +61,27 @@ namespace EndlessCarDriving.UI
         private int activeHoverCount;
         private bool listenersBound;
         private bool showingQuickSettings;
+        private HorizonSettingsMenuUI settingsMenu;
 
         private void Awake()
         {
             if (curvedBridges == null || curvedBridges.Length == 0)
                 curvedBridges = GetComponentsInChildren<CurvedUIBridge>(true);
             EnsureListenersBound();
+            if (!Application.isPlaying) return;
+            settingsMenu = gameObject.AddComponent<HorizonSettingsMenuUI>();
+            settingsMenu.SetupForPauseMenu(transform, settingsOptionsButton);
+            settingsMenu.OpenChanged += HandleSettingsOpenChanged;
         }
+
+        // The hovered button is gone without a pointer exit, and the click that did it must not resume the run
+        private void HandleSettingsOpenChanged()
+        {
+            activeHoverCount = 0;
+            shownAtUnscaledTime = Time.unscaledTime;
+        }
+
+        private void OnDisable() => GameSettings.Changed -= RefreshStatsAndRender;
 
         private void Start()
         {
@@ -101,6 +115,7 @@ namespace EndlessCarDriving.UI
 
         private void OnEnable()
         {
+            GameSettings.Changed += RefreshStatsAndRender; // units on the left wing
             EnsureListenersBound();
             shownAtUnscaledTime = Time.unscaledTime;
             activeHoverCount = 0;
@@ -115,7 +130,7 @@ namespace EndlessCarDriving.UI
             if (gm == null) gm = EndlessGameManager.Instance;
             if (gm == null || gm.CurrentState != GameState.Paused) return;
 
-            if (Time.unscaledTime < shownAtUnscaledTime + 0.55f)
+            if (Time.unscaledTime < shownAtUnscaledTime + 0.55f || settingsMenu != null && settingsMenu.IsOpen)
                 return;
 
             // Clicking trigger on empty space outside pause buttons acts as a convenient VR quick-resume shortcut
@@ -130,6 +145,7 @@ namespace EndlessCarDriving.UI
             showingQuickSettings = false;
             if (!gameObject.activeSelf)
                 gameObject.SetActive(true);
+            if (settingsMenu != null) settingsMenu.CloseNow();
             ApplyRightWingViewMode();
             shownAtUnscaledTime = Time.unscaledTime;
             activeHoverCount = 0;
@@ -173,7 +189,7 @@ namespace EndlessCarDriving.UI
                 pauseScoreText.text = $"{Mathf.FloorToInt(score):N0} pts";
 
             if (pauseDistanceText != null)
-                pauseDistanceText.text = $"{distKm:0.0} KM";
+                pauseDistanceText.text = $"{GameSettings.Distance(distKm):0.0} {GameSettings.DistanceUnit}";
 
             if (pauseTimeElapsedText != null)
             {
@@ -184,13 +200,13 @@ namespace EndlessCarDriving.UI
             }
 
             if (pauseCurrentSpeedText != null)
-                pauseCurrentSpeedText.text = $"{Mathf.RoundToInt(curSpeed)} KM/H";
+                pauseCurrentSpeedText.text = $"{Mathf.RoundToInt(GameSettings.Speed(curSpeed))} {GameSettings.SpeedUnit}";
 
             if (pauseGearText != null)
                 pauseGearText.text = gearLabel;
 
             if (pauseBestRunText != null)
-                pauseBestRunText.text = $"{bestKm:0.0} KM";
+                pauseBestRunText.text = $"{GameSettings.Distance(bestKm):0.0} {GameSettings.DistanceUnit}";
 
             // Right Wing: ACTIVE OBJECTIVES (Daily Quests + Settings)
             Color completeAmber = new Color(0.96f, 0.78f, 0.30f, 1f);
@@ -277,7 +293,7 @@ namespace EndlessCarDriving.UI
             => t == TimeOfDayMode.Day ? "Coastal Daylight" : (t == TimeOfDayMode.Night ? "Midnight Neon" : "Golden Highway");
 
         private static string FormatModeDisplay(DriveGameMode m)
-            => m == DriveGameMode.TimeAttack ? "Time Attack" : (m == DriveGameMode.Chase ? "Chase" : "Endless");
+            => m == DriveGameMode.TimeAttack ? "Time Attack" : (m == DriveGameMode.Chase ? "Chase" : (m == DriveGameMode.Race ? "Race" : "Endless"));
 
         private static string FormatTrafficDisplay(TrafficDensityMode d)
             => d == TrafficDensityMode.Light ? "Open Lanes (0.7x)" : (d == TrafficDensityMode.RushHour ? "Heavy Traffic (1.5x)" : "Highway Flow (1.0x)");
@@ -326,9 +342,7 @@ namespace EndlessCarDriving.UI
 
         private void HandleSettingsToggleClicked()
         {
-            showingQuickSettings = !showingQuickSettings;
-            ApplyRightWingViewMode();
-            RefreshStatsAndRender();
+            if (settingsMenu != null) settingsMenu.Toggle();
         }
 
         private void HandleSettingsBackClicked()

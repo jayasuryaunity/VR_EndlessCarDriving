@@ -104,7 +104,9 @@ namespace EndlessCarDriving.Vehicle
                 head = main.transform;
             }
 
-            Vector3 p = transform.InverseTransformPoint(head.position) - headCenter;
+            Vector3 p = transform.InverseTransformPoint(head.position);
+            if (bakeRoot.localScale.x < 0f) p.x = -p.x; // right-hand drive: the car model is mirrored
+            p -= headCenter;
             // A little slack on the way out keeps it from switching back and forth at the border
             float slack = seated ? 0.015f : 0f;
             bool inside = Mathf.Abs(p.x) <= headExtents.x + slack && Mathf.Abs(p.y) <= headExtents.y + slack && Mathf.Abs(p.z) <= headExtents.z + slack;

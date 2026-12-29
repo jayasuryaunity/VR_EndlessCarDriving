@@ -144,6 +144,17 @@ namespace EndlessCarDriving.Vehicle
             hasInitialized = true;
         }
 
+        public Transform VisualMesh => visualMeshTransform;
+
+        /// <summary>The car model around the wheel was mirrored: mirror the wheel mesh back, so its logo and buttons read right.</summary>
+        public void HandleDriveSideChanged()
+        {
+            if (visualMeshTransform == null || visualMeshTransform == steeringWheelPivot) return;
+            Vector3 s = visualMeshTransform.localScale;
+            visualMeshTransform.localScale = new Vector3(-s.x, s.y, s.z);
+            ApplyPivotVisual();
+        }
+
         public void Initialize(IGrabbable grabbable)
         {
             grabbableRef = grabbable;
@@ -261,8 +272,8 @@ namespace EndlessCarDriving.Vehicle
             if (hapticClearTime > 0f && Time.unscaledTime >= hapticClearTime)
             {
                 hapticClearTime = 0f;
-                OVRInput.SetControllerVibration(0f, 0f, OVRInput.Controller.LTouch);
-                OVRInput.SetControllerVibration(0f, 0f, OVRInput.Controller.RTouch);
+                Core.GameSettings.Vibrate(0f, 0f, OVRInput.Controller.LTouch);
+                Core.GameSettings.Vibrate(0f, 0f, OVRInput.Controller.RTouch);
             }
 
             SetISDKInteractablesEnabled(true);
@@ -704,7 +715,7 @@ namespace EndlessCarDriving.Vehicle
 
         private void PulseHaptic(OVRInput.Controller ctrl, float strength, float duration)
         {
-            OVRInput.SetControllerVibration(0.4f, strength, ctrl);
+            Core.GameSettings.Vibrate(0.4f, strength, ctrl);
             hapticClearTime = Time.unscaledTime + duration;
         }
     }

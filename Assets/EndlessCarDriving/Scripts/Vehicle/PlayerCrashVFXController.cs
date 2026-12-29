@@ -74,6 +74,7 @@ namespace EndlessCarDriving.Vehicle
 
         private readonly List<Material> glassRuntimeMats = new List<Material>();
         private readonly List<float> glassZones = new List<float>();
+        private readonly List<MeshRenderer> glassRenderers = new List<MeshRenderer>();
         private readonly List<ActiveBakeWave> activeWaves = new List<ActiveBakeWave>(4);
 
         private Material vignetteMat;
@@ -440,7 +441,8 @@ namespace EndlessCarDriving.Vehicle
         {
             if (newState == GameState.GameOver)
             {
-                if (!isCrashedState)
+                var gm = EndlessGameManager.Instance;
+                if (!isCrashedState && (gm == null || gm.RunEndedInCrash))
                     TriggerFullCrashEffect(immediateSnap: false, playFx: true);
             }
             else if (newState == GameState.Playing || newState == GameState.Menu)
@@ -617,9 +619,7 @@ namespace EndlessCarDriving.Vehicle
                 if (mr.sharedMaterial != null && mr.sharedMaterial.HasProperty("_BaseColor"))
                     restCol = mr.sharedMaterial.GetColor("_BaseColor");
 
-                float zone = 0f;
-                if (mr.name == "Object_241") zone = 1f;
-                else if (mr.name == "Object_320") zone = 2f;
+                float zone = GlassZone(mr, mirrored: false);
 
                 var mat = new Material(shatterShader);
                 mat.name = $"RuntimeMat_ShatterGlass_{mr.name}";
@@ -631,25 +631,7 @@ namespace EndlessCarDriving.Vehicle
                 mat.SetFloat(SpecIntensityId, glassSpecIntensity);
                 mat.SetVector(ImpactCarPosId, new Vector4(defaultImpactCarLocal.x, defaultImpactCarLocal.y, defaultImpactCarLocal.z, 0f));
 
-                if (proceduralReady)
-                {
-                    if (zone < 0.5f)
-                    {
-                        mat.SetTexture(WindDataTexId, windDataRT);
-                        mat.SetTexture(WindNormTexId, windNormRT);
-                    }
-                    else if (zone < 1.5f)
-                    {
-                        mat.SetTexture(WindDataTexId, leftDataRT);
-                        mat.SetTexture(WindNormTexId, leftNormRT);
-                    }
-                    else
-                    {
-                        mat.SetTexture(WindDataTexId, rightDataRT);
-                        mat.SetTexture(WindNormTexId, rightNormRT);
-                    }
-                }
-                else
+                if (!proceduralReady)
                 {
                     if (windshieldDataTex != null) mat.SetTexture(WindDataTexId, windshieldDataTex);
                     if (windshieldNormalTex != null) mat.SetTexture(WindNormTexId, windshieldNormalTex);
@@ -657,17 +639,50 @@ namespace EndlessCarDriving.Vehicle
 
                 if (sideGlassDataTex != null) mat.SetTexture(SideDataTexId, sideGlassDataTex);
                 if (sideGlassNormalTex != null) mat.SetTexture(SideNormTexId, sideGlassNormalTex);
-                mat.SetFloat(GlassZoneId, zone);
-
-                Matrix4x4 carFromObj = transform.worldToLocalMatrix * mr.transform.localToWorldMatrix;
-                mat.SetVector(CarMatRow0Id, carFromObj.GetRow(0));
-                mat.SetVector(CarMatRow1Id, carFromObj.GetRow(1));
-                mat.SetVector(CarMatRow2Id, carFromObj.GetRow(2));
+                BindGlassToCar(mr, mat, zone);
 
                 mr.sharedMaterial = mat;
                 glassRuntimeMats.Add(mat);
                 glassZones.Add(zone);
+                glassRenderers.Add(mr);
             }
+        }
+
+        // 0 = windshield, 1 = left door glass, 2 = right door glass
+        private static float GlassZone(MeshRenderer mr, bool mirrored)
+        {
+            if (mr.name == "Object_241") return mirrored ? 2f : 1f;
+            if (mr.name == "Object_320") return mirrored ? 1f : 2f;
+            return 0f;
+        }
+
+        private void BindGlassToCar(MeshRenderer mr, Material mat, float zone)
+        {
+            if (proceduralReady)
+            {
+                mat.SetTexture(WindDataTexId, zone < 0.5f ? windDataRT : (zone < 1.5f ? leftDataRT : rightDataRT));
+                mat.SetTexture(WindNormTexId, zone < 0.5f ? windNormRT : (zone < 1.5f ? leftNormRT : rightNormRT));
+            }
+            mat.SetFloat(GlassZoneId, zone);
+
+            Matrix4x4 carFromObj = transform.worldToLocalMatrix * mr.transform.localToWorldMatrix;
+            mat.SetVector(CarMatRow0Id, carFromObj.GetRow(0));
+            mat.SetVector(CarMatRow1Id, carFromObj.GetRow(1));
+            mat.SetVector(CarMatRow2Id, carFromObj.GetRow(2));
+        }
+
+        /// <summary>The car model was mirrored: the door glasses changed sides, and the mirrors have new materials.</summary>
+        public void HandleDriveSideChanged(bool mirrored)
+        {
+            for (int i = 0; i < glassRenderers.Count; i++)
+            {
+                if (glassRenderers[i] == null || glassRuntimeMats[i] == null) continue;
+                glassZones[i] = GlassZone(glassRenderers[i], mirrored);
+                BindGlassToCar(glassRenderers[i], glassRuntimeMats[i], glassZones[i]);
+            }
+            if (proceduralReady) mirrorSystem?.SetMirrorCrackTextures(mirrorDataRT, mirrorNormRT);
+            else mirrorSystem?.SetMirrorCrackTextures(mirrorDataTex, mirrorNormalTex);
+            ApplyShaderParams();
         }
 
         private void SetupVignetteQuad()
@@ -781,13 +796,13 @@ namespace EndlessCarDriving.Vehicle
         private void PlayGlassShatterSfx(float vol)
         {
             if (shatterSource != null && glassShatterClip != null)
-                shatterSource.PlayOneShot(glassShatterClip, Mathf.Clamp(vol * 0.88f, 0.2f, 0.95f));
+                shatterSource.PlayOneShot(glassShatterClip, Mathf.Clamp(vol * 0.88f, 0.2f, 0.95f) * GameSettings.EffectsVolume.Value);
         }
 
         private void PlayChipCrackSfx(float vol)
         {
             if (shatterSource != null && chipCrackClip != null)
-                shatterSource.PlayOneShot(chipCrackClip, Mathf.Clamp(vol * 0.65f, 0.2f, 0.72f));
+                shatterSource.PlayOneShot(chipCrackClip, Mathf.Clamp(vol * 0.65f, 0.2f, 0.72f) * GameSettings.EffectsVolume.Value);
         }
 
         private void SetGlassVector(int propId, Vector4 value)

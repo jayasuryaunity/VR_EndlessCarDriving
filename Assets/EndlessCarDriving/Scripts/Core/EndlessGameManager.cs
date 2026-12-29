@@ -15,7 +15,8 @@ namespace EndlessCarDriving.Core
     {
         Endless,
         TimeAttack,
-        Chase
+        Chase,
+        Race
     }
 
     public enum TimeOfDayMode
@@ -128,6 +129,13 @@ namespace EndlessCarDriving.Core
         public int TotalCredits => totalCredits;
         public bool WasNewHighScoreThisRun => wasNewHighScoreThisRun;
 
+        /// <summary>Counts up with every new run, so that listeners can tell a restart from a resume.</summary>
+        public int RunNumber { get; private set; }
+        /// <summary>False when the last run ended without damage, at the finish of a race.</summary>
+        public bool RunEndedInCrash { get; private set; }
+        /// <summary>Stops the run clock while the cars wait for the start lights.</summary>
+        public bool RunClockHeld { get; set; }
+
         public int TotalXp => totalXp;
         public int XpPerLevelStep => XpPerLevel;
         public int PlayerLevel => Mathf.Max(1, (totalXp / XpPerLevel) + 1);
@@ -177,6 +185,7 @@ namespace EndlessCarDriving.Core
             }
             Instance = this;
             ConfigureQuestPerformance();
+            if (Application.isPlaying) gameObject.AddComponent<Race.RaceDirector>();
 
             highScore = PlayerPrefs.GetFloat(HighScoreKey, 0f);
             bestDistanceKm = PlayerPrefs.GetFloat(BestDistKey, 0f);
@@ -222,6 +231,7 @@ namespace EndlessCarDriving.Core
         private void Update()
         {
             if (currentState != GameState.Playing) return;
+            if (RunClockHeld) return;
             runElapsedSeconds += Time.deltaTime;
 
             if (gameMode == DriveGameMode.TimeAttack)
@@ -249,6 +259,8 @@ namespace EndlessCarDriving.Core
             lastRunXpEarned = 0;
             lastRunCreditsEarned = 0;
             wasNewHighScoreThisRun = false;
+            RunNumber++;
+            RunClockHeld = false;
             modeTimeRemaining = gameMode == DriveGameMode.TimeAttack ? 60f : 0f;
             Time.timeScale = 1f;
             SetState(GameState.Playing);
@@ -278,14 +290,29 @@ namespace EndlessCarDriving.Core
 
         public void TriggerGameOver()
         {
+            if (Race.RaceDirector.Instance != null) Race.RaceDirector.Instance.NotifyCrash();
+            EndRun(true, 0, 0);
+        }
+
+        /// <summary>Ends a race at its finish line. Winning pays a bonus that grows with the distance.</summary>
+        public void FinishRace(bool won, float raceKm) =>
+            EndRun(false, RaceXp(won, raceKm), won ? Mathf.RoundToInt(100f + raceKm * 80f) : 0);
+
+        public static int RaceXp(bool won, float raceKm) => Mathf.RoundToInt(won ? 150f + raceKm * 75f : 25f + raceKm * 15f);
+
+        private void EndRun(bool crashed, int bonusXp, int bonusCredits)
+        {
             if (currentState == GameState.GameOver) return;
-            wasNewHighScoreThisRun = score > 0f && score > highScore;
-            if (score > highScore)
+            RunEndedInCrash = crashed;
+            // A race has its own result; the records belong to the open-ended modes
+            bool countsForRecords = gameMode != DriveGameMode.Race;
+            wasNewHighScoreThisRun = countsForRecords && score > 0f && score > highScore;
+            if (countsForRecords && score > highScore)
             {
                 highScore = score;
                 PlayerPrefs.SetFloat(HighScoreKey, highScore);
             }
-            if (distanceKm > bestDistanceKm)
+            if (countsForRecords && distanceKm > bestDistanceKm)
             {
                 bestDistanceKm = distanceKm;
                 PlayerPrefs.SetFloat(BestDistKey, bestDistanceKm);
@@ -296,12 +323,14 @@ namespace EndlessCarDriving.Core
             int distAndMissXp = hadMeaningfulDrive
                 ? Mathf.Max(5, Mathf.RoundToInt(distanceKm * 120f) + runNearMissCount * 25)
                 : 0;
+            distAndMissXp += bonusXp;
             lastRunXpEarned += distAndMissXp;
             AwardXp(distAndMissXp);
 
             lastRunCreditsEarned = hadMeaningfulDrive
                 ? Mathf.Max(5, Mathf.RoundToInt(score * 0.025f + distanceKm * 60f + runNearMissCount * 15f))
                 : 0;
+            lastRunCreditsEarned += bonusCredits;
             totalCredits += lastRunCreditsEarned;
             PlayerPrefs.SetInt(CreditsKey, totalCredits);
 
@@ -315,7 +344,7 @@ namespace EndlessCarDriving.Core
         }
 
         public bool IsModeUnlocked(DriveGameMode mode) =>
-            mode == DriveGameMode.Endless ||
+            mode == DriveGameMode.Endless || mode == DriveGameMode.Race ||
             (mode == DriveGameMode.TimeAttack && timeAttackUnlocked) ||
             (mode == DriveGameMode.Chase && chaseUnlocked);
 
@@ -554,11 +583,12 @@ namespace EndlessCarDriving.Core
             // Center supersampling (1.14x) + 4x MSAA paired with Quest SubsampledLayout foveation clears building/mirror flicker without 72 FPS drop.
             int msaa = 4;
             float maxRefresh = standaloneQuest ? QuestTargetHz : 90f;
-            float renderScale = standaloneQuest ? 1.14f : 1.05f;
+            float renderScale = VRPerformanceGovernor.ChosenRenderScale(standaloneQuest);
 
             QualitySettings.vSyncCount = 0;
             QualitySettings.antiAliasing = msaa;
-            QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable;
+            // Road, facade and UI textures ask for anisotropy themselves; forcing it on every cabin texture costs Quest GPU time
+            QualitySettings.anisotropicFiltering = standaloneQuest ? AnisotropicFiltering.Enable : AnisotropicFiltering.ForceEnable;
             Texture.SetGlobalAnisotropicFilteringLimits(4, 8);
             Application.targetFrameRate = (int)maxRefresh;
             Time.fixedDeltaTime = 1f / maxRefresh;

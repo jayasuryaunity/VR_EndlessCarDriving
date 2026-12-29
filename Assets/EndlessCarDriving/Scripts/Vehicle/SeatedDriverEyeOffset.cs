@@ -33,6 +33,15 @@ namespace EndlessCarDriving.Vehicle
             ApplyIfNoHmd();
         }
 
+        public void ResetDesktopLook()
+        {
+#if UNITY_EDITOR || UNITY_STANDALONE
+            lookYaw = 0f;
+            lookPitch = 0f;
+#endif
+            ApplyIfNoHmd();
+        }
+
         private void ApplyIfNoHmd()
         {
             if (trackingSpace == null) return;
