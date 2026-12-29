@@ -89,9 +89,11 @@ Shader "EndlessCarDriving/URP_CityStreetProps"
                 half3 ambient = SampleSH(N) * 0.72h + _EnvSkyHorizonColor.rgb * 0.22h;
                 half3 lit = IN.color.rgb * (ambient + (half3)mainLight.color * (half)(saturate(dot(N, L)) * 0.88));
 
-                float smoothness = IN.uv.x;
-                float spec = pow(max(1e-4, saturate(dot(N, normalize(L + V)))), lerp(8.0, 60.0, smoothness)) * smoothness;
-                float rim = pow(max(1e-4, 1.0 - saturate(dot(N, V))), 4.0) * smoothness;
+                float3 dndx = ddx(N), dndy = ddy(N);
+                float nVar = saturate((dot(dndx, dndx) + dot(dndy, dndy)) * 1.45);
+                float smoothness = IN.uv.x * (1.0 - nVar * 0.90);
+                float spec = pow(max(1e-4, saturate(dot(N, normalize(L + V)))), lerp(8.0, 54.0, smoothness)) * smoothness * (1.0 - nVar * 0.75);
+                float rim = pow(max(1e-4, 1.0 - saturate(dot(N, V))), 4.0) * smoothness * (1.0 - nVar * 0.75);
                 lit += (half3)mainLight.color * (half)(spec * 0.45) + _EnvSkyHorizonColor.rgb * (half)(rim * 0.30);
 
                 lit += IN.color.rgb * half3(1.0, 0.74, 0.44) * (half)(night * 0.10);

@@ -105,8 +105,11 @@ namespace EndlessCarDriving.Core
         // Car
         public static readonly ChoiceSetting SteeringSide = new ChoiceSetting("EndlessVR_Set_SteerSide", "STEERING SIDE", 0, "LEFT", "RIGHT");
         public static readonly ChoiceSetting GearMode = new ChoiceSetting("EndlessVR_Set_GearMode", "GEAR MODE", 0, "AUTO", "MANUAL");
-        public static readonly SliderSetting SteeringSensitivity = new SliderSetting("EndlessVR_Set_SteerSens", "STEERING SENSITIVITY", 1f, 0.5f, 2f, 0.1f, v => $"{v:0.0}x");
-        public static readonly SliderSetting BrakeSensitivity = new SliderSetting("EndlessVR_Set_BrakeSens", "BRAKE SENSITIVITY", 0.5f, 0.2f, 1f, 0.05f, Percent);
+        public static readonly ChoiceSetting SteeringLock = new ChoiceSetting("EndlessVR_Set_SteerLock", "STEERING LOCK (TURNS)", 2, "360\u00B0", "540\u00B0", "720\u00B0");
+        public static readonly SliderSetting SteeringSensitivity = new SliderSetting("EndlessVR_Set_SteerSens", "STEERING SENSITIVITY", 0.85f, 0.4f, 1.6f, 0.05f, v => $"{v:0.00}x");
+        public static readonly SliderSetting SteeringWeight = new SliderSetting("EndlessVR_Set_SteerWeight", "STEERING GRIP & WEIGHT", 0.70f, 0.2f, 1f, 0.05f, Percent);
+        public static readonly SliderSetting BrakeSensitivity = new SliderSetting("EndlessVR_Set_BrakeSens", "BRAKE FORCE", 0.55f, 0.25f, 1f, 0.05f, Percent);
+        public static readonly ChoiceSetting DriftMode = new ChoiceSetting("EndlessVR_Set_DriftMode", "BRAKE & DRIFT ASSIST", 1, "GRIP", "REAL", "DRIFT");
         public static readonly SliderSetting SeatHeight = new SliderSetting("EndlessVR_Set_SeatHeight", "SEAT HEIGHT", 0f, -0.08f, 0.08f, 0.01f, Centimetres);
         public static readonly SliderSetting SeatForward = new SliderSetting("EndlessVR_Set_SeatForward", "SEAT FORWARD / BACK", 0f, -0.10f, 0.10f, 0.01f, Centimetres);
 
@@ -143,6 +146,7 @@ namespace EndlessCarDriving.Core
 
         public static bool RightHandDrive => SteeringSide.Value == 1;
         public static bool ManualGears => GearMode.Value == 1;
+        public static float SteeringLockDegrees => SteeringLock.Value == 0 ? 360f : (SteeringLock.Value == 1 ? 540f : 720f);
 
         // --- Units ---
         public static float Speed(float kmh) => SpeedUnits.Value == 1 ? kmh * MilesPerKm : kmh;

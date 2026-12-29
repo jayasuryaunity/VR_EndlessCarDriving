@@ -35,12 +35,14 @@ namespace EndlessCarDriving.Vehicle
         [SerializeField] private AudioSource highSrc;
         [SerializeField] private AudioSource nitroSrc;
         [SerializeField] private AudioSource sfxSrc;
+        [SerializeField] private AudioSource skidSrc;
         [SerializeField] private AudioLowPassFilter[] voiceFilters;
 
         [Header("Mix Levels")]
         [SerializeField] [Range(0f, 1.5f)] private float masterVolume = 0.85f;
         private float Volume => masterVolume * Core.GameSettings.EngineVolume.Value;
         private IVehicleTelemetry car;
+        private AudioClip proceduralSkidClip;
 
         private float prevThrottle;
         private bool prevNitroActive;
@@ -89,6 +91,16 @@ namespace EndlessCarDriving.Vehicle
 
             if (idleSrc == null || lowSrc == null || midSrc == null || highSrc == null || sfxSrc == null)
                 BuildAudioVoices();
+            if (carController != null && skidSrc == null)
+            {
+                proceduralSkidClip = CreateProceduralSkidClip();
+                skidSrc = CreateVoiceChild("Voice_TireSkid", proceduralSkidClip, loop: true, priority: 58, out _);
+            }
+        }
+
+        private void OnDestroy()
+        {
+            if (proceduralSkidClip != null) Destroy(proceduralSkidClip);
         }
 
         private void OnEnable()
@@ -177,6 +189,7 @@ namespace EndlessCarDriving.Vehicle
             EnsureOne(midSrc);
             EnsureOne(highSrc);
             EnsureOne(nitroSrc);
+            EnsureOne(skidSrc);
         }
 
         private static void EnsureOne(AudioSource s)
@@ -263,6 +276,14 @@ namespace EndlessCarDriving.Vehicle
                 nitroSrc.pitch = Mathf.Lerp(0.96f, 1.48f, Mathf.Clamp01(rpm / 7300f)) + (nitroActive ? 0.08f : 0f);
             }
 
+            if (skidSrc != null && carController != null)
+            {
+                float slip = isPlaying ? Mathf.Clamp01((carController.TireSlipNormalized - 0.16f) / 0.84f) : 0f;
+                float targetSkidVol = slip * 0.42f * masterVolume * Core.GameSettings.EffectsVolume.Value;
+                skidSrc.volume = Mathf.Lerp(skidSrc.volume, targetSkidVol, Time.deltaTime * 14f);
+                skidSrc.pitch = Mathf.Lerp(0.84f, 1.26f, carController.TireSlipNormalized);
+            }
+
             if (isPlaying && prevThrottle > 0.42f && throttle < 0.14f && rpm > 3300f && Time.time >= nextCrackleAllowedTime)
             {
                 nextCrackleAllowedTime = Time.time + 1.15f;
@@ -289,6 +310,41 @@ namespace EndlessCarDriving.Vehicle
             if (midSrc != null) midSrc.volume = 0f;
             if (highSrc != null) highSrc.volume = 0f;
             if (nitroSrc != null) nitroSrc.volume = 0f;
+            if (skidSrc != null) skidSrc.volume = 0f;
+        }
+
+        private static AudioClip CreateProceduralSkidClip()
+        {
+            const int sr = 22050;
+            int len = sr * 3 / 5; // 0.6s seamless loop
+            float[] data = new float[len];
+            uint rng = 0x9E3779B9u;
+            float lp = 0f, hp = 0f, prev = 0f;
+            for (int i = 0; i < len; i++)
+            {
+                rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+                float n = ((rng & 0xFFFFu) / 32767.5f) - 1f;
+                float t = i / (float)sr;
+                // Seamless integer cycle frequencies over 0.6s (multiple of 5/3 Hz)
+                float squeal = Mathf.Sin(2f * Mathf.PI * 695f * t) * 0.24f + Mathf.Sin(2f * Mathf.PI * 1140f * t) * 0.14f;
+                lp = lp * 0.78f + n * 0.22f;
+                hp = lp - prev * 0.92f;
+                prev = lp;
+                float env = 0.85f + 0.15f * Mathf.Sin(2f * Mathf.PI * (5f / 3f) * t);
+                data[i] = Mathf.Clamp((hp * 1.15f + squeal * (0.65f + 0.35f * Mathf.Abs(lp * 2f))) * env * 0.45f, -0.95f, 0.95f);
+            }
+            // Crossfade 400-sample loop seam for clickless playback
+            for (int i = 0; i < 400; i++)
+            {
+                float w = i / 400f;
+                int tail = len - 400 + i;
+                float m = Mathf.Lerp(data[tail], data[i], w);
+                data[i] = m;
+                data[tail] = m;
+            }
+            var clip = AudioClip.Create("ProceduralTireSkid", len, 1, sr, false);
+            clip.SetData(data, 0);
+            return clip;
         }
 
         private void HandleGearShifted(int oldGear, int newGear, bool isDownshift)

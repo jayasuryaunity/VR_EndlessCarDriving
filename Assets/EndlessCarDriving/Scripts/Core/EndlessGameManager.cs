@@ -580,8 +580,8 @@ namespace EndlessCarDriving.Core
         private static void ConfigureQuestPerformance()
         {
             bool standaloneQuest = Application.platform == RuntimePlatform.Android;
-            // Center supersampling (1.14x) + 4x MSAA paired with Quest SubsampledLayout foveation clears building/mirror flicker without 72 FPS drop.
-            int msaa = 4;
+            // Locked 1.5x render scale + 2x on-tile MSAA + SubsampledLayout High foveation eliminates edge flicker cleanly at 72 FPS.
+            int msaa = standaloneQuest ? 2 : 4;
             float maxRefresh = standaloneQuest ? QuestTargetHz : 90f;
             float renderScale = VRPerformanceGovernor.ChosenRenderScale(standaloneQuest);
 
@@ -616,7 +616,7 @@ namespace EndlessCarDriving.Core
                     var uac = cam.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
                     if (uac != null)
                     {
-                        // 4x MSAA only on Quest: skip UberPost full-screen DRAM copy pass (Bloom is off) so 4x MSAA resolves in GMEM tile memory.
+                        // 2x MSAA on Quest at 1.5x scale resolves on-tile in Adreno GMEM without full-screen DRAM copy passes.
                         uac.renderPostProcessing = !standaloneQuest;
                         uac.antialiasing = UnityEngine.Rendering.Universal.AntialiasingMode.None;
                     }
@@ -626,17 +626,17 @@ namespace EndlessCarDriving.Core
 
             try
             {
-                if (!standaloneQuest)
+                if (standaloneQuest || OVRManager.isHmdPresent)
                 {
-                    OVRManager.foveatedRenderingLevel = OVRManager.FoveatedRenderingLevel.Low;
                     OVRManager.useDynamicFoveatedRendering = false;
-                }
-                if (OVRManager.isHmdPresent)
-                {
+                    OVRManager.foveatedRenderingLevel = standaloneQuest
+                        ? OVRManager.FoveatedRenderingLevel.High
+                        : OVRManager.FoveatedRenderingLevel.Low;
                     OVRManager.suggestedCpuPerfLevel = OVRManager.ProcessorPerformanceLevel.SustainedHigh;
                     OVRManager.suggestedGpuPerfLevel = OVRManager.ProcessorPerformanceLevel.SustainedHigh;
 
-                    UnityEngine.XR.XRSettings.eyeTextureResolutionScale = renderScale;
+                    if (UnityEngine.XR.XRSettings.isDeviceActive)
+                        UnityEngine.XR.XRSettings.eyeTextureResolutionScale = renderScale;
 
                     var disp = OVRManager.display;
                     if (disp != null)

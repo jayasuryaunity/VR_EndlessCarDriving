@@ -18,17 +18,18 @@ namespace EndlessCarDriving.Core
         // Index in the renderer list of Mobile_RPAsset. Renderer 0 stays the default for mirrors and UI cameras.
         private const int OnTileRendererIndex = 1;
 
-        // Off, Low, Medium, High, High Top. Menus start at Off, because their side panels sit where foveation blurs most.
+        // Off, Low, Medium, High, High Top. Driving runs High -> HighTop SubsampledLayout foveation so center keeps full 1.5x at 72 FPS.
         private static readonly float[] FoveationSteps = { 0f, 0.25f, 0.5f, 0.75f, 1f };
-        // One entry per RENDER QUALITY choice, from HIGH to LOW
-        private static readonly float[] QuestRenderScales = { 1.14f, 1.08f, 1.02f };
-        private static readonly float[] DesktopRenderScales = { 1.05f, 0.9f, 0.75f };
-        private const int DriveStartStep = 2;
-        private const int DriveMinStep = 1;
-        private const int MenuMaxStep = 2;
+        // Locked strictly at 1.5x supersampling on Quest & Desktop so thin edges never shimmer; GPU load scales via foveation only.
+        private const float LockedRenderScale = 1.5f;
+        private static readonly float[] QuestRenderScales = { LockedRenderScale, LockedRenderScale, LockedRenderScale };
+        private static readonly float[] DesktopRenderScales = { LockedRenderScale, LockedRenderScale, LockedRenderScale };
+        private const int DriveStartStep = 3;
+        private const int DriveMinStep = 3;
+        private const int MenuStartStep = 2;
+        private const int MenuMaxStep = 3;
         private const int CalmChecksToSharpen = 4; // sharpen slowly, so the edges do not pop back and forth
-        private const int OverBudgetChecksToRescale = 3;
-        private const float CheckInterval = 1.0f;
+        private const float CheckInterval = 0.75f;
         private const float HudInterval = 0.5f;
 
         private static readonly List<XRDisplaySubsystem> Displays = new List<XRDisplaySubsystem>();
@@ -38,9 +39,7 @@ namespace EndlessCarDriving.Core
         private int step;
         private int driveStep = DriveStartStep;
         private bool driving;
-        private int calmChecks, overBudgetChecks;
-        private bool rescalePending;
-        private int scaleIndex;
+        private int calmChecks;
         private int shownQuality = -1;
         private bool onTile;
         private float gpuMs, cpuMs;
@@ -77,15 +76,11 @@ namespace EndlessCarDriving.Core
             int quality = GameSettings.Quality.Value;
             if (quality == shownQuality) return;
             shownQuality = quality;
-            scaleIndex = QuestRenderScales.Length - 1 - quality;
-            overBudgetChecks = 0;
-            rescalePending = false;
             SetRenderScale(ChosenRenderScale(Application.platform == RuntimePlatform.Android));
         }
 
-        /// <summary>Render scale of the RENDER QUALITY setting.</summary>
-        public static float ChosenRenderScale(bool standaloneQuest) =>
-            (standaloneQuest ? QuestRenderScales : DesktopRenderScales)[QuestRenderScales.Length - 1 - GameSettings.Quality.Value];
+        /// <summary>Locked 1.5x supersampled render scale across Quest & Desktop to eliminate edge shimmer.</summary>
+        public static float ChosenRenderScale(bool standaloneQuest) => LockedRenderScale;
 
         private static void SetRenderScale(float scale)
         {
@@ -93,20 +88,32 @@ namespace EndlessCarDriving.Core
             if (XRSettings.isDeviceActive) XRSettings.eyeTextureResolutionScale = scale;
         }
 
+        private void ApplyFoveationStep(int targetStep)
+        {
+            step = Mathf.Clamp(targetStep, 0, FoveationSteps.Length - 1);
+            if (display != null) display.foveatedRenderingLevel = FoveationSteps[step];
+            if (Application.platform == RuntimePlatform.Android)
+            {
+                try
+                {
+                    OVRManager.useDynamicFoveatedRendering = false;
+                    OVRManager.foveatedRenderingLevel = (OVRManager.FoveatedRenderingLevel)step;
+                }
+                catch { }
+            }
+        }
+
         private void SetDriving(bool on)
         {
             if (driving) driveStep = step;
             driving = on;
-            step = on ? driveStep : 0;
-            calmChecks = overBudgetChecks = 0;
-            nextCheck = Time.unscaledTime + CheckInterval * 2f; // let the smoothed GPU time settle first
-            if (display != null) display.foveatedRenderingLevel = FoveationSteps[step];
+            calmChecks = 0;
+            nextCheck = Time.unscaledTime + CheckInterval * 1.5f;
+            ApplyFoveationStep(on ? Mathf.Max(driveStep, DriveStartStep) : MenuStartStep);
 
-            // The compositor's sharpening makes menu text crisper. Off on the road, where it would add foliage shimmer.
+            // At 1.5x native render scale, compositor sharpening adds edge ringing shimmer; keep None always on Quest.
             if (Application.platform == RuntimePlatform.Android && OVRManager.instance != null)
-                OVRManager.instance.sharpenType = on ? OVRPlugin.LayerSharpenType.None : OVRPlugin.LayerSharpenType.Normal;
-
-            if (!on && rescalePending) LowerRenderScale();
+                OVRManager.instance.sharpenType = OVRPlugin.LayerSharpenType.None;
         }
 
         private void SetOnTile(bool on)
@@ -132,7 +139,7 @@ namespace EndlessCarDriving.Core
                 SubsystemManager.GetSubsystems(Displays);
                 foreach (var d in Displays)
                     if (d.running) display = d;
-                if (display != null) display.foveatedRenderingLevel = FoveationSteps[step];
+                if (display != null) ApplyFoveationStep(step);
             }
 
             var gm = EndlessGameManager.Instance;
@@ -172,35 +179,18 @@ namespace EndlessCarDriving.Core
             if (display == null || gpuMs <= 0f) return;
             float refresh = XRDevice.refreshRate > 1f ? XRDevice.refreshRate : 72f;
             float load = gpuMs / (1000f / refresh);
-            int min = driving ? DriveMinStep : 0;
+            int min = driving ? DriveMinStep : MenuStartStep;
             int max = driving ? FoveationSteps.Length - 1 : MenuMaxStep;
             int target = step;
-            calmChecks = load < 0.68f ? calmChecks + 1 : 0;
-            if (load > 0.88f) target++;
+            calmChecks = load < 0.60f ? calmChecks + 1 : 0;
+            if (load > 0.78f) target++;
             else if (calmChecks >= CalmChecksToSharpen) target--;
             target = Mathf.Clamp(target, min, max);
             if (target != step)
             {
-                step = target;
                 calmChecks = 0;
-                display.foveatedRenderingLevel = FoveationSteps[step];
+                ApplyFoveationStep(target);
             }
-
-            // Changing the render scale reallocates the eye textures, a visible hitch. So it only ever goes down, and waits
-            // for the next menu unless frames are really being missed.
-            if (Application.platform != RuntimePlatform.Android || scaleIndex >= QuestRenderScales.Length - 1) return;
-            bool atMax = step == max;
-            if (driving && atMax && load > 0.94f) rescalePending = true;
-            overBudgetChecks = atMax && load > 1f ? overBudgetChecks + 1 : 0;
-            if (overBudgetChecks >= OverBudgetChecksToRescale) LowerRenderScale();
-        }
-
-        private void LowerRenderScale()
-        {
-            rescalePending = false;
-            overBudgetChecks = 0;
-            if (scaleIndex >= QuestRenderScales.Length - 1) return;
-            SetRenderScale(QuestRenderScales[++scaleIndex]);
         }
 
         private void ShowHud(bool show)

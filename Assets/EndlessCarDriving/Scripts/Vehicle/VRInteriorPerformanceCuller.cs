@@ -15,6 +15,9 @@ namespace EndlessCarDriving.Vehicle
     {
         private readonly List<Mesh> runtimeCombinedMeshes = new List<Mesh>();
 
+        private Mesh shadowProxyMesh;
+        private Material shadowProxyMat;
+
         private void Awake()
         {
             ApplyCabinVisibilityOptimizations();
@@ -22,6 +25,16 @@ namespace EndlessCarDriving.Vehicle
 
         private void OnDestroy()
         {
+            if (shadowProxyMat != null)
+            {
+                Destroy(shadowProxyMat);
+                shadowProxyMat = null;
+            }
+            if (shadowProxyMesh != null)
+            {
+                Destroy(shadowProxyMesh);
+                shadowProxyMesh = null;
+            }
             for (int i = 0; i < runtimeCombinedMeshes.Count; i++)
             {
                 if (runtimeCombinedMeshes[i] != null)
@@ -63,12 +76,14 @@ namespace EndlessCarDriving.Vehicle
 
                 var mf = mr.GetComponent<MeshFilter>();
                 if (mf == null || mf.sharedMesh == null) continue;
+                // Disable shadow-casting on high-poly car meshes (PlayerShadowProxy casts the identical road shadow in 24 tris vs ~71k tris)
+                if (mr.name != "PlayerShadowProxy")
+                    mr.shadowCastingMode = ShadowCastingMode.Off;
+
                 // GetIndexCount works without Read/Write; Mesh.triangles comes back empty for such meshes in builds
                 long indexCount = 0;
                 for (int s = 0; s < mf.sharedMesh.subMeshCount; s++) indexCount += mf.sharedMesh.GetIndexCount(s);
                 int tris = (int)(indexCount / 3);
-                if (tris < 2500)
-                    mr.shadowCastingMode = ShadowCastingMode.Off;
 
                 // Batch purely static trim sub-meshes that have zero scripts/colliders and < 4000 tris
                 if (!protectedAnimated && Application.isPlaying && (baked == null || !baked.Covers(mr)) && mf.sharedMesh.isReadable && tris > 0 && tris < 4000 &&
@@ -89,7 +104,10 @@ namespace EndlessCarDriving.Vehicle
             }
 
             if (Application.isPlaying)
+            {
                 CombineStaticGroups(mergeGroups, rootTr);
+                EnsureLightweightShadowProxy(rootTr);
+            }
 
             // Disable shadow casting & unneeded probe lookups on skinned VR hands/gloves inside the roofed cabin.
             foreach (var smr in GetComponentsInChildren<SkinnedMeshRenderer>(true))
@@ -145,6 +163,75 @@ namespace EndlessCarDriving.Vehicle
                 mrOut.reflectionProbeUsage = keepBatchProbe ? ReflectionProbeUsage.Simple : ReflectionProbeUsage.Off;
                 mrOut.receiveShadows = true;
             }
+        }
+
+        private void EnsureLightweightShadowProxy(Transform rootTr)
+        {
+            var body = rootTr.Find("CarModel");
+            Transform host = body != null ? body : rootTr;
+            if (host.Find("PlayerShadowProxy") != null) return;
+
+            var b = new Bounds(new Vector3(0f, 0.72f, 0f), new Vector3(1.88f, 1.08f, 4.68f));
+            bool found = false;
+            foreach (var mr in host.GetComponentsInChildren<MeshRenderer>(true))
+            {
+                if (mr == null || mr.name.Contains("Glass") || mr.name.Contains("Mirror")) continue;
+                var mf = mr.GetComponent<MeshFilter>();
+                if (mf == null || mf.sharedMesh == null) continue;
+                Bounds lb = mf.sharedMesh.bounds;
+                Vector3 c = host.InverseTransformPoint(mr.transform.TransformPoint(lb.center));
+                if (!found) { b = new Bounds(c, lb.size); found = true; }
+                else b.Encapsulate(c);
+            }
+
+            float minX = Mathf.Max(-1.05f, b.min.x + 0.08f);
+            float maxX = Mathf.Min(1.05f, b.max.x - 0.08f);
+            float minZ = Mathf.Max(-2.45f, b.min.z + 0.08f);
+            float maxZ = Mathf.Min(2.45f, b.max.z - 0.08f);
+            float yBot = 0.18f;
+            float yMid = 0.84f;
+            float yTop = 1.32f;
+            float roofInX = (maxX - minX) * 0.14f;
+            float hoodZ = Mathf.Lerp(minZ, maxZ, 0.62f);
+            float trunkZ = Mathf.Lerp(minZ, maxZ, 0.12f);
+
+            var v = new Vector3[]
+            {
+                new Vector3(minX, yBot, minZ), new Vector3(maxX, yBot, minZ),
+                new Vector3(maxX, yBot, maxZ), new Vector3(minX, yBot, maxZ),
+                new Vector3(minX + roofInX * 0.4f, yMid, minZ), new Vector3(maxX - roofInX * 0.4f, yMid, minZ),
+                new Vector3(maxX - roofInX * 0.4f, yMid, maxZ), new Vector3(minX + roofInX * 0.4f, yMid, maxZ),
+                new Vector3(minX + roofInX, yTop, trunkZ), new Vector3(maxX - roofInX, yTop, trunkZ),
+                new Vector3(maxX - roofInX, yTop, hoodZ), new Vector3(minX + roofInX, yTop, hoodZ)
+            };
+            var tris = new int[]
+            {
+                0,2,1, 0,3,2,
+                0,1,5, 0,5,4, 1,2,6, 1,6,5, 2,3,7, 2,7,6, 3,0,4, 3,4,7,
+                4,5,9, 4,9,8, 5,6,10, 5,10,9, 6,7,11, 6,11,10, 7,4,8, 7,8,11,
+                8,9,10, 8,10,11
+            };
+
+            shadowProxyMesh = new Mesh { name = "PlayerShadowProxy_20Tri" };
+            shadowProxyMesh.SetVertices(v);
+            shadowProxyMesh.SetTriangles(tris, 0);
+            shadowProxyMesh.RecalculateNormals();
+            shadowProxyMesh.RecalculateBounds();
+
+            var proxyGo = new GameObject("PlayerShadowProxy") { layer = rootTr.gameObject.layer };
+            proxyGo.transform.SetParent(host, false);
+            proxyGo.AddComponent<MeshFilter>().sharedMesh = shadowProxyMesh;
+            var mrProxy = proxyGo.AddComponent<MeshRenderer>();
+            Shader sh = Shader.Find("Universal Render Pipeline/Unlit") ?? Shader.Find("EndlessCarDriving/URP_VehicleSmoothLit");
+            if (sh != null)
+            {
+                shadowProxyMat = new Material(sh) { hideFlags = HideFlags.DontSave };
+                mrProxy.sharedMaterial = shadowProxyMat;
+            }
+            mrProxy.shadowCastingMode = ShadowCastingMode.ShadowsOnly;
+            mrProxy.receiveShadows = false;
+            mrProxy.reflectionProbeUsage = ReflectionProbeUsage.Off;
+            mrProxy.lightProbeUsage = LightProbeUsage.Off;
         }
 
         private static bool IsPureMeshGameObject(GameObject go)

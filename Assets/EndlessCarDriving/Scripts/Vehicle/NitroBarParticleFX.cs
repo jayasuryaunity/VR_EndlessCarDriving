@@ -176,6 +176,13 @@ namespace EndlessCarDriving.Vehicle
             }
         }
 
+        public void SetHudBarBounds(Vector2 centerPx, Vector2 sizePx)
+        {
+            barCenter = centerPx;
+            barSize = sizePx;
+            SyncAnchorTransform();
+        }
+
         public void SetNitroState(float nitroNormalized, bool isBoosting, float deltaTime, bool immediate = false)
         {
             EnsureEmitterSetup();

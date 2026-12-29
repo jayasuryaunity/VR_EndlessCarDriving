@@ -41,6 +41,12 @@ namespace EndlessCarDriving.Vehicle
         private Quaternion visualRelRot = Quaternion.identity;
         private bool hasVisualRel;
         private float currentWheelAngle;
+        private float targetWheelAngle;
+        private float wheelAngularVelDeg;
+        private int prevTransformPointsCount;
+        private float hapticAngleAccum;
+        private bool lockStopHapticArmed = true;
+        private float currentCornerLoadNorm;
 
         private IGrabbable grabbableRef;
         private bool usingTwoHandTransform;
@@ -55,7 +61,8 @@ namespace EndlessCarDriving.Vehicle
 
         private bool hasInitialized;
         private bool latestInputAllowed = true;
-        private float hapticClearTime;
+        private float hapticClearTimeLeft;
+        private float hapticClearTimeRight;
         private MaterialPropertyBlock mpb;
         private bool directLeftGrabbing;
         private bool directRightGrabbing;
@@ -64,8 +71,9 @@ namespace EndlessCarDriving.Vehicle
         private Transform rightControllerGrabLoc;
         private bool resolvedGrabLocations;
 
+        public float MaxWheelRotationDeg => Application.isPlaying ? Core.GameSettings.SteeringLockDegrees : maxWheelRotationDeg;
         public float WheelAngleDegrees => currentWheelAngle;
-        public float SteerNormalized => Mathf.Clamp(currentWheelAngle / Mathf.Max(1f, maxWheelRotationDeg), -1f, 1f);
+        public float SteerNormalized => Mathf.Clamp(currentWheelAngle / Mathf.Max(1f, MaxWheelRotationDeg), -1f, 1f);
         public float RimRadius => rimRadius;
         public bool IsGrabbed => Application.isPlaying && (
             directLeftGrabbing || directRightGrabbing ||
@@ -164,36 +172,44 @@ namespace EndlessCarDriving.Vehicle
         public void BeginTransform()
         {
             if (!hasInitialized) InitPivot();
+            targetWheelAngle = currentWheelAngle;
+            hapticAngleAccum = 0f;
+            lockStopHapticArmed = Mathf.Abs(currentWheelAngle) < MaxWheelRotationDeg - 8f;
+
             if (grabbableRef == null || grabbableRef.GrabPoints == null || grabbableRef.GrabPoints.Count == 0)
             {
                 usingTwoHandTransform = false;
+                prevTransformPointsCount = 0;
                 RefreshGrabbingHandsAndHaptics();
                 return;
             }
 
             GetColumnWorldOrientation(out Vector3 wheelPos, out Quaternion colRot);
             var points = grabbableRef.GrabPoints;
+            prevTransformPointsCount = points.Count;
+            BaselineTransformVectors(points, wheelPos, colRot);
+            RefreshGrabbingHandsAndHaptics();
+            UpdateHighlightVisual();
+        }
 
+        private void BaselineTransformVectors(System.Collections.Generic.IReadOnlyList<Pose> points, Vector3 wheelPos, Quaternion colRot)
+        {
             if (points.Count >= 2)
             {
                 Vector2 p0 = ToWheelPlane(points[0].position, wheelPos, colRot);
                 Vector2 p1 = ToWheelPlane(points[1].position, wheelPos, colRot);
                 Vector2 diff = p1 - p0;
-                if (diff.sqrMagnitude > 0.0016f)
+                if (diff.sqrMagnitude > 0.0020f)
                 {
                     usingTwoHandTransform = true;
                     prevHandsVec2H = diff.normalized;
-                    RefreshGrabbingHandsAndHaptics();
-                    UpdateHighlightVisual();
                     return;
                 }
             }
 
             usingTwoHandTransform = false;
             Vector2 singlePos = ToWheelPlane(points[0].position, wheelPos, colRot);
-            prevDir1H = singlePos.sqrMagnitude > 0.0004f ? singlePos.normalized : Vector2.up;
-            RefreshGrabbingHandsAndHaptics();
-            UpdateHighlightVisual();
+            prevDir1H = singlePos.sqrMagnitude > 0.0020f ? singlePos.normalized : Vector2.up;
         }
 
         public void UpdateTransform()
@@ -204,6 +220,18 @@ namespace EndlessCarDriving.Vehicle
 
             GetColumnWorldOrientation(out Vector3 wheelPos, out Quaternion colRot);
             var points = grabbableRef.GrabPoints;
+
+            // Re-baseline cleanly on 1-hand <-> 2-hand transition frame so letting go of one hand never kicks the wheel
+            if (points.Count != prevTransformPointsCount)
+            {
+                prevTransformPointsCount = points.Count;
+                BaselineTransformVectors(points, wheelPos, colRot);
+                ApplyPivotVisual();
+                RefreshGrabbingHandsAndHaptics();
+                UpdateHighlightVisual();
+                return;
+            }
+
             float deltaDeg = 0f;
 
             if (usingTwoHandTransform && points.Count >= 2)
@@ -211,28 +239,34 @@ namespace EndlessCarDriving.Vehicle
                 Vector2 p0 = ToWheelPlane(points[0].position, wheelPos, colRot);
                 Vector2 p1 = ToWheelPlane(points[1].position, wheelPos, colRot);
                 Vector2 diff = p1 - p0;
-                if (diff.sqrMagnitude > 0.0016f)
+                if (diff.sqrMagnitude > 0.0025f)
                 {
                     Vector2 curHandsVec = diff.normalized;
                     float signedCcw = Vector2.SignedAngle(prevHandsVec2H, curHandsVec);
                     prevHandsVec2H = curHandsVec;
-                    deltaDeg = -signedCcw;
+                    if (Mathf.Abs(signedCcw) < 75f)
+                        deltaDeg = -signedCcw;
                 }
             }
             else
             {
                 Vector2 p0 = ToWheelPlane(points[0].position, wheelPos, colRot);
-                if (p0.sqrMagnitude >= 0.000625f)
+                float sqMag = p0.sqrMagnitude;
+                if (sqMag >= 0.0020f)
                 {
+                    // Attenuate angular rate close to the steering hub so crossing spokes never spins wildly
+                    float leverGain = Mathf.Clamp01((Mathf.Sqrt(sqMag) - 0.045f) / 0.065f);
                     Vector2 curDir = p0.normalized;
                     float signedCcw = Vector2.SignedAngle(prevDir1H, curDir);
                     prevDir1H = curDir;
-                    if (Mathf.Abs(signedCcw) < 135f)
-                        deltaDeg = -signedCcw;
+                    if (Mathf.Abs(signedCcw) < 75f)
+                        deltaDeg = -signedCcw * leverGain;
                 }
             }
 
-            currentWheelAngle = Mathf.Clamp(currentWheelAngle + deltaDeg, -maxWheelRotationDeg, maxWheelRotationDeg);
+            float maxDeg = MaxWheelRotationDeg;
+            targetWheelAngle = Mathf.Clamp(targetWheelAngle + deltaDeg, -maxDeg, maxDeg);
+            targetWheelAngle = Mathf.Clamp(targetWheelAngle, currentWheelAngle - 52f, currentWheelAngle + 52f);
             ApplyPivotVisual();
             RefreshGrabbingHandsAndHaptics();
             UpdateHighlightVisual();
@@ -241,6 +275,8 @@ namespace EndlessCarDriving.Vehicle
         public void EndTransform()
         {
             usingTwoHandTransform = false;
+            prevTransformPointsCount = 0;
+            targetWheelAngle = currentWheelAngle;
             RefreshGrabbingHandsAndHaptics();
             UpdateHighlightVisual();
         }
@@ -248,6 +284,11 @@ namespace EndlessCarDriving.Vehicle
         public void ResetWheel()
         {
             currentWheelAngle = 0f;
+            targetWheelAngle = 0f;
+            wheelAngularVelDeg = 0f;
+            hapticAngleAccum = 0f;
+            lockStopHapticArmed = true;
+            prevTransformPointsCount = 0;
             leftGrabbing = false;
             rightGrabbing = false;
             prevLeftGrabbing = false;
@@ -260,19 +301,37 @@ namespace EndlessCarDriving.Vehicle
         public void SetWheelAngleForTest(float degrees)
         {
             if (!hasInitialized) InitPivot();
-            currentWheelAngle = Mathf.Clamp(degrees, -maxWheelRotationDeg, maxWheelRotationDeg);
+            float maxDeg = MaxWheelRotationDeg;
+            currentWheelAngle = Mathf.Clamp(degrees, -maxDeg, maxDeg);
+            targetWheelAngle = currentWheelAngle;
+            wheelAngularVelDeg = 0f;
             ApplyPivotVisual();
         }
 
-        public void UpdateSteering(float forwardSpeedMs, bool inputAllowed, bool leftBlockedByOtherGrab, bool rightBlockedByOtherGrab, float dt)
+        public void UpdateSteering(
+            float forwardSpeedMs,
+            bool inputAllowed,
+            bool leftBlockedByOtherGrab,
+            bool rightBlockedByOtherGrab,
+            float dt,
+            float lateralLoad = 0f)
         {
             latestInputAllowed = inputAllowed;
             if (!hasInitialized) InitPivot();
 
-            if (hapticClearTime > 0f && Time.unscaledTime >= hapticClearTime)
+            float maxDeg = MaxWheelRotationDeg;
+            currentWheelAngle = Mathf.Clamp(currentWheelAngle, -maxDeg, maxDeg);
+            targetWheelAngle = Mathf.Clamp(targetWheelAngle, -maxDeg, maxDeg);
+            currentCornerLoadNorm = Mathf.Clamp01(lateralLoad);
+
+            if (hapticClearTimeLeft > 0f && Time.unscaledTime >= hapticClearTimeLeft)
             {
-                hapticClearTime = 0f;
+                hapticClearTimeLeft = 0f;
                 Core.GameSettings.Vibrate(0f, 0f, OVRInput.Controller.LTouch);
+            }
+            if (hapticClearTimeRight > 0f && Time.unscaledTime >= hapticClearTimeRight)
+            {
+                hapticClearTimeRight = 0f;
                 Core.GameSettings.Vibrate(0f, 0f, OVRInput.Controller.RTouch);
             }
 
@@ -284,7 +343,11 @@ namespace EndlessCarDriving.Vehicle
                 ReleaseDirectGrabs();
                 RefreshGrabbingHandsAndHaptics();
                 if (!IsGrabbed)
-                    currentWheelAngle = Mathf.MoveTowards(currentWheelAngle, 0f, selfCenterSpeedDeg * dt);
+                {
+                    wheelAngularVelDeg = 0f;
+                    currentWheelAngle = Mathf.MoveTowards(currentWheelAngle, 0f, selfCenterSpeedDeg * 0.6f * dt);
+                    targetWheelAngle = currentWheelAngle;
+                }
                 ApplyPivotVisual();
                 UpdateHighlightVisual();
                 return;
@@ -294,26 +357,80 @@ namespace EndlessCarDriving.Vehicle
             UpdateDirectGripGrab(leftBlockedByOtherGrab, rightBlockedByOtherGrab);
             RefreshGrabbingHandsAndHaptics();
 
-            if (!IsGrabbed)
+            float safeDt = Mathf.Max(dt, 0.0001f);
+            float weight = Core.GameSettings.SteeringWeight.Value;
+
+            if (IsGrabbed)
+            {
+                // Weighted column damping & speed-loaded rack resistance removes loose floating/twitchiness
+                float maxTurnRate = Mathf.Lerp(920f, 390f, weight) * Mathf.Lerp(1.0f, 0.78f, currentCornerLoadNorm);
+                float followStiff = Mathf.Lerp(28f, 11.5f, weight);
+                float prevAngle = currentWheelAngle;
+                float smoothed = Mathf.Lerp(currentWheelAngle, targetWheelAngle, 1f - Mathf.Exp(-followStiff * safeDt));
+                currentWheelAngle = Mathf.Clamp(Mathf.MoveTowards(currentWheelAngle, smoothed, maxTurnRate * safeDt), -maxDeg, maxDeg);
+                wheelAngularVelDeg = (currentWheelAngle - prevAngle) / safeDt;
+
+                float stepMoved = Mathf.Abs(currentWheelAngle - prevAngle);
+                hapticAngleAccum += stepMoved;
+                if (hapticAngleAccum >= 30f)
+                {
+                    hapticAngleAccum %= 30f;
+                    float tickAmp = 0.045f + 0.085f * weight + 0.065f * currentCornerLoadNorm;
+                    PulseGrabHandsHaptic(tickAmp, 0.022f);
+                }
+                if (Mathf.Abs(currentWheelAngle) >= maxDeg - 1.5f)
+                {
+                    if (lockStopHapticArmed)
+                    {
+                        lockStopHapticArmed = false;
+                        PulseGrabHandsHaptic(0.28f, 0.055f);
+                    }
+                }
+                else if (Mathf.Abs(currentWheelAngle) < maxDeg - 12f)
+                {
+                    lockStopHapticArmed = true;
+                }
+            }
+            else
             {
                 float assistInput = ReadKeyboardSteerOnly();
                 if (Mathf.Abs(assistInput) > 0.04f)
                 {
-                    // A key is all-or-nothing, so shrink its lock with speed squared to keep cornering force steady.
-                    float speedFactor = Mathf.Clamp(40f / Mathf.Max(1f, forwardSpeedMs * forwardSpeedMs), 0.045f, 1f);
-                    float targetDeg = assistInput * maxWheelRotationDeg * speedFactor;
-                    currentWheelAngle = Mathf.MoveTowards(currentWheelAngle, targetDeg, assistSteerSpeedDeg * Mathf.Lerp(0.15f, 1f, speedFactor) * dt);
+                    // Multi-turn keyboard assist scales lock smoothly with speed & weight so corners feel composed
+                    float speedFactor = Mathf.Clamp(52f / Mathf.Max(1f, forwardSpeedMs * forwardSpeedMs), 0.07f, 1f);
+                    float targetDeg = assistInput * maxDeg * speedFactor;
+                    float rate = assistSteerSpeedDeg * Mathf.Lerp(0.30f, 1f, speedFactor) * Mathf.Lerp(1.1f, 0.72f, weight);
+                    currentWheelAngle = Mathf.MoveTowards(currentWheelAngle, targetDeg, rate * safeDt);
+                    wheelAngularVelDeg = 0f;
                 }
                 else
                 {
-                    float speedFactor = Mathf.Clamp01(Mathf.Abs(forwardSpeedMs) / 14f);
-                    float returnRate = selfCenterSpeedDeg * (0.25f + 0.95f * speedFactor);
-                    currentWheelAngle = Mathf.MoveTowards(currentWheelAngle, 0f, returnRate * dt);
+                    // Genuine caster self-centering: zero pull when stopped (< 1.1 m/s), smooth overdamped return while rolling
+                    float speedNorm = Mathf.Clamp01((forwardSpeedMs - 1.1f) / 22f);
+                    float casterGrip = Mathf.Lerp(1.0f, 0.42f, currentCornerLoadNorm);
+                    float casterTorque = forwardSpeedMs > 1.1f
+                        ? -currentWheelAngle * Mathf.Lerp(2.8f, 9.2f, speedNorm) * Mathf.Lerp(1.15f, 0.78f, weight) * casterGrip
+                        : 0f;
+                    float viscosity = Mathf.Lerp(7.8f, 12.2f, weight);
+                    wheelAngularVelDeg += (casterTorque - wheelAngularVelDeg * viscosity) * safeDt;
+                    currentWheelAngle = Mathf.Clamp(currentWheelAngle + wheelAngularVelDeg * safeDt, -maxDeg, maxDeg);
+                    if (Mathf.Abs(currentWheelAngle) < 0.15f && Mathf.Abs(wheelAngularVelDeg) < 2f && forwardSpeedMs > 1.1f)
+                    {
+                        currentWheelAngle = 0f;
+                        wheelAngularVelDeg = 0f;
+                    }
                 }
+                targetWheelAngle = currentWheelAngle;
             }
 
             ApplyPivotVisual();
             UpdateHighlightVisual();
+        }
+
+        private void PulseGrabHandsHaptic(float strength, float duration)
+        {
+            if (leftGrabbing) PulseHaptic(OVRInput.Controller.LTouch, strength, duration);
+            if (rightGrabbing) PulseHaptic(OVRInput.Controller.RTouch, strength, duration);
         }
 
         private bool IsTransformInputAllowed()
@@ -716,7 +833,9 @@ namespace EndlessCarDriving.Vehicle
         private void PulseHaptic(OVRInput.Controller ctrl, float strength, float duration)
         {
             Core.GameSettings.Vibrate(0.4f, strength, ctrl);
-            hapticClearTime = Time.unscaledTime + duration;
+            float clearAt = Time.unscaledTime + duration;
+            if (ctrl == OVRInput.Controller.LTouch) hapticClearTimeLeft = clearAt;
+            else hapticClearTimeRight = clearAt;
         }
     }
 }

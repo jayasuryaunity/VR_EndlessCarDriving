@@ -86,16 +86,26 @@ namespace EndlessCarDriving.UI
         private static readonly int HudBoostActiveId = Shader.PropertyToID("_BoostActive");
         private static readonly int HudFlowDirId = Shader.PropertyToID("_FlowDir");
         private static readonly int HudRpmNormId = Shader.PropertyToID("_RpmNorm");
+        private static readonly int HudRaceModeId = Shader.PropertyToID("_RaceMode");
 
         private EndlessGameManager gm;
         private HorizonSettingsMenuUI settingsMenu;
         private ModeCarouselUI modes;
         private TMP_Text speedUnitText;
+        private TMP_Text scoreTitleText;
+        private RaceHudUI raceHudUI;
         private bool hasStarted;
         private Material hudNitroRuntimeMat;
         private Material hudPillarRpmRuntimeMat;
         private Material hudCanopyBrowRuntimeMat;
         private Material hudGearBracketRuntimeMat;
+        private bool layoutCached;
+        private bool activeRaceCanopyLayout;
+        private Vector2 origBrowPos, origBrowSize;
+        private Vector2 origBottlePos, origBottleSize;
+        private Vector2 origNitroBarPos, origNitroBarSize;
+        private Vector2 origNitroPctPos, origNitroPctSize;
+        private float origNitroPctFontSize;
         private const float HudTextInterval = 0.1f; // every text change rebuilds the HUD canvas, so not on every frame
         private float nextHudTextRefresh;
         private int shownSpeed = -1;
@@ -126,7 +136,8 @@ namespace EndlessCarDriving.UI
                 modes = ModeCarouselUI.Create(gm, panoramicMenuRoot.transform, endlessModeButton, timeAttackModeButton, chaseModeButton, style);
                 settingsMenu = gameObject.AddComponent<HorizonSettingsMenuUI>();
                 settingsMenu.SetupForStartMenu(panoramicMenuRoot.transform, startRunButton, modes.gameObject);
-                if (windshieldHudRoot != null) RaceHudUI.Create(windshieldHudRoot.transform, style);
+                if (windshieldHudRoot != null)
+                    raceHudUI = RaceHudUI.Create(windshieldHudRoot.transform, style, canopyBrowImage != null ? canopyBrowImage.rectTransform : null);
             }
             if (gm != null)
             {
@@ -197,8 +208,81 @@ namespace EndlessCarDriving.UI
                 hudGearBracketRuntimeMat = new Material(gearBracketImage.material);
                 gearBracketImage.material = hudGearBracketRuntimeMat;
             }
+            SyncRaceCanopyLayout(gm != null && gm.GameMode == DriveGameMode.Race);
             HandleSettingsChanged();
             hasStarted = true;
+        }
+
+        private void CacheEndlessCanopyLayout()
+        {
+            if (layoutCached || canopyBrowImage == null) return;
+            layoutCached = true;
+            var browRt = canopyBrowImage.rectTransform;
+            origBrowPos = browRt.anchoredPosition;
+            origBrowSize = browRt.sizeDelta;
+
+            if (nitroCylinderIcon != null)
+            {
+                origBottlePos = nitroCylinderIcon.rectTransform.anchoredPosition;
+                origBottleSize = nitroCylinderIcon.rectTransform.sizeDelta;
+            }
+            if (nitroLiquidBar != null)
+            {
+                origNitroBarPos = nitroLiquidBar.rectTransform.anchoredPosition;
+                origNitroBarSize = nitroLiquidBar.rectTransform.sizeDelta;
+            }
+            if (nitroPercentText != null)
+            {
+                origNitroPctPos = nitroPercentText.rectTransform.anchoredPosition;
+                origNitroPctSize = nitroPercentText.rectTransform.sizeDelta;
+                origNitroPctFontSize = nitroPercentText.fontSize;
+            }
+        }
+
+        private void SyncRaceCanopyLayout(bool isRaceMode)
+        {
+            CacheEndlessCanopyLayout();
+            activeRaceCanopyLayout = isRaceMode;
+
+            if (hudCanopyBrowRuntimeMat != null)
+                hudCanopyBrowRuntimeMat.SetFloat(HudRaceModeId, isRaceMode ? 1f : 0f);
+
+            if (canopyBrowImage != null)
+            {
+                canopyBrowImage.rectTransform.anchoredPosition = isRaceMode ? new Vector2(origBrowPos.x, origBrowPos.y) : origBrowPos;
+                canopyBrowImage.rectTransform.sizeDelta = isRaceMode ? new Vector2(1500f, 244f) : origBrowSize;
+            }
+
+            if (nitroCylinderIcon != null)
+            {
+                nitroCylinderIcon.rectTransform.anchoredPosition = isRaceMode ? new Vector2(-450f, 0f) : origBottlePos;
+                nitroCylinderIcon.rectTransform.sizeDelta = isRaceMode ? new Vector2(60f, 88f) : origBottleSize;
+            }
+            if (nitroLiquidBar != null)
+            {
+                nitroLiquidBar.rectTransform.anchoredPosition = isRaceMode ? new Vector2(-342f, 0f) : origNitroBarPos;
+                nitroLiquidBar.rectTransform.sizeDelta = isRaceMode ? new Vector2(170f, 88f) : origNitroBarSize;
+            }
+            if (nitroPercentText != null)
+            {
+                nitroPercentText.rectTransform.anchoredPosition = isRaceMode ? new Vector2(-228f, 0f) : origNitroPctPos;
+                nitroPercentText.rectTransform.sizeDelta = isRaceMode ? new Vector2(78f, 56f) : origNitroPctSize;
+                nitroPercentText.fontSize = isRaceMode ? 34f : origNitroPctFontSize;
+            }
+
+            if (hudNitroParticles != null)
+            {
+                hudNitroParticles.SetHudBarBounds(
+                    isRaceMode ? new Vector2(-281f, 775f) : new Vector2(-234f, 775f),
+                    isRaceMode ? new Vector2(158f, 48f) : new Vector2(238f, 60f));
+            }
+
+            bool showEndless = !isRaceMode;
+            if (nearMissBadge != null) nearMissBadge.SetActive(showEndless);
+            if (scoreTitleText != null) scoreTitleText.gameObject.SetActive(showEndless);
+            if (scoreText != null) scoreText.gameObject.SetActive(showEndless);
+            if (distanceText != null) distanceText.gameObject.SetActive(showEndless);
+            raceHudUI?.SetCanopyActive(isRaceMode);
         }
 
         private void HandleSettingsChanged()
@@ -216,6 +300,7 @@ namespace EndlessCarDriving.UI
 
             Transform root = windshieldHudRoot.transform;
             speedUnitText = FindChildComponent<TMP_Text>(root, "SpeedUnit");
+            scoreTitleText = FindChildComponent<TMP_Text>(root, "ScoreTitle");
             if (nitroLiquidBar == null) nitroLiquidBar = FindChildComponent<Image>(root, "NitroLiquidBar");
             if (nitroCylinderIcon == null) nitroCylinderIcon = FindChildComponent<Image>(root, "NitroCylinderIcon");
             if (nitroPercentText == null) nitroPercentText = FindChildComponent<TMP_Text>(root, "NitroPercentVal");
@@ -254,8 +339,14 @@ namespace EndlessCarDriving.UI
         private void Update()
         {
             if (gm == null || gm.CurrentState != GameState.Playing) return;
+            bool isRaceMode = gm.GameMode == DriveGameMode.Race;
+            if (activeRaceCanopyLayout != isRaceMode)
+                SyncRaceCanopyLayout(isRaceMode);
+
             if (Time.unscaledTime < nextHudTextRefresh) return;
             nextHudTextRefresh = Time.unscaledTime + HudTextInterval;
+
+            if (isRaceMode) return;
 
             if (scoreText != null)
                 scoreText.text = Mathf.FloorToInt(gm.Score).ToString("N0");
@@ -555,6 +646,7 @@ namespace EndlessCarDriving.UI
             if (endlessGlowFrame != null) endlessGlowFrame.SetActive(mode == DriveGameMode.Endless);
             if (timeAttackGlowFrame != null) timeAttackGlowFrame.SetActive(taUnlocked && mode == DriveGameMode.TimeAttack);
             if (chaseGlowFrame != null) chaseGlowFrame.SetActive(chUnlocked && mode == DriveGameMode.Chase);
+            SyncRaceCanopyLayout(mode == DriveGameMode.Race);
         }
 
         private void HandleGameStateChanged(GameState state)

@@ -69,6 +69,7 @@ Shader "EndlessCarDriving/URP_CoastalOcean"
                 float _SpecIntensity;
             CBUFFER_END
 
+            float _VRRenderMipBoost;
             half4 _EnvSkyHorizonColor;
             half4 _EnvSkyZenithColor;
 
@@ -91,13 +92,19 @@ Shader "EndlessCarDriving/URP_CoastalOcean"
 
                 float2 wp = IN.positionWS.xz;
                 float t = _Time.y * _WaveSpeed;
+                float camDist = length(IN.positionWS - _WorldSpaceCameraPos);
+                float distT = saturate((camDist - 25.0) / 220.0);
+                float mipBias = 0.30 + distT * 0.95 + _VRRenderMipBoost;
+                float normalFade = 1.0 - distT * 0.72;
 
-                float3 n1 = UnpackNormalScale(SAMPLE_TEXTURE2D(_WaveBumpMap, sampler_WaveBumpMap, wp * _WaveScale + float2(t * 0.22, t * 0.14)), _BumpScale);
-                float3 n2 = UnpackNormalScale(SAMPLE_TEXTURE2D(_WaveBumpMap, sampler_WaveBumpMap, wp * (_WaveScale * 2.75) + float2(-t * 0.18, t * 0.26)), _BumpScale * 0.72);
+                float3 n1 = UnpackNormalScale(SAMPLE_TEXTURE2D_BIAS(_WaveBumpMap, sampler_WaveBumpMap, wp * _WaveScale + float2(t * 0.22, t * 0.14), mipBias), _BumpScale * normalFade);
+                float3 n2 = UnpackNormalScale(SAMPLE_TEXTURE2D_BIAS(_WaveBumpMap, sampler_WaveBumpMap, wp * (_WaveScale * 2.75) + float2(-t * 0.18, t * 0.26), mipBias + 0.2), _BumpScale * 0.72 * normalFade);
                 // Convert tangent wave normals (xy = XZ world plane, z = UP +Y) cleanly
                 float3 N = normalize(float3(n1.x + n2.x, n1.z * n2.z + 0.5, n1.y + n2.y));
 
                 float3 V = normalize(GetWorldSpaceViewDir(IN.positionWS));
+                float3 dndx = ddx(N), dndy = ddy(N);
+                float nVar = saturate((dot(dndx, dndx) + dot(dndy, dndy)) * 1.45);
                 Light mainLight = GetMainLight();
                 float3 L = normalize(mainLight.direction);
                 float3 H = normalize(L + V);
@@ -115,18 +122,19 @@ Shader "EndlessCarDriving/URP_CoastalOcean"
                 float depthBlend = smoothstep(1.5, 90.0, max(0.0, shoreDist));
                 half3 waterBase = lerp(_ShallowColor.rgb, _DeepColor.rgb, (half)depthBlend);
 
-                float fresnel = pow(1.0 - saturate(dot(N, V)), 4.2);
+                float fresnel = pow(1.0 - saturate(dot(N, V)), 4.2) * (1.0 - nVar * 0.65);
                 half3 skyRefl = lerp(_EnvSkyHorizonColor.rgb, _EnvSkyZenithColor.rgb, 0.35h);
                 half3 shadedWater = waterBase * (0.45h + (half3)mainLight.color * 0.55h);
                 half3 litWater = lerp(shadedWater, skyRefl, (half)saturate(fresnel * 0.52 + 0.05));
 
-                float glint = pow(saturate(dot(N, H)), _SpecPower) * _SpecIntensity;
+                float effPower = lerp(_SpecPower, 18.0, saturate(nVar + distT * 0.75));
+                float glint = pow(saturate(dot(N, H)), effPower) * _SpecIntensity * (1.0 - nVar * 0.80) * (1.0 - distT * 0.55);
                 litWater += (half3)mainLight.color * (half)glint;
 
-                // Crisp breaking shoreline seafoam hugging seawall edge
-                float foamNoise = n1.x * 0.5 + n2.y * 0.5 + 0.5;
+                // Crisp breaking shoreline seafoam hugging seawall edge (softened at far horizon to avoid flicker)
+                float foamNoise = (n1.x * 0.5 + n2.y * 0.5) * (1.0 - distT * 0.6) + 0.5;
                 float surfRipple = sin(shoreDist * 1.4 - _Time.y * 2.2 + foamNoise * 4.5);
-                float shoreMask = 1.0 - smoothstep(0.3, 4.4, max(0.0, shoreDist));
+                float shoreMask = (1.0 - smoothstep(0.3, 4.4, max(0.0, shoreDist))) * (1.0 - distT * 0.65);
                 float foam = smoothstep(0.42, 0.85, surfRipple * 0.52 + foamNoise * 0.65) * shoreMask * 0.78;
                 if (beach > 0.0 && offBeach < 60.0)
                 {

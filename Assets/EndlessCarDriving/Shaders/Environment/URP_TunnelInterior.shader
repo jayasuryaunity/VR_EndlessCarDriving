@@ -106,7 +106,7 @@ Shader "EndlessCarDriving/URP_TunnelInterior"
                     return half4(em, 1.0h);
                 }
 
-                half4 tex = SAMPLE_TEXTURE2D(_BaseMap, sampler_BaseMap, IN.uv);
+                half4 tex = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, IN.uv, 0.25);
                 half3 albedo = tex.rgb * _BaseColor.rgb;
 
                 // Smooth volumetric ceiling & cove light spread (zero periodic stripe lines!):
@@ -133,8 +133,11 @@ Shader "EndlessCarDriving/URP_TunnelInterior"
                 half3 ambientConcrete = half3(0.46h, 0.50h, 0.58h) * (half)(_AmbientFloor * groundBounceAO);
                 half3 warmSpreadGlow  = half3(1.00h, 0.90h, 0.74h) * (half)(lampSpread * diffuseWrap * groundBounceAO);
 
+                float3 dndx = ddx(N), dndy = ddy(N);
+                float nVar = saturate((dot(dndx, dndx) + dot(dndy, dndy)) * 1.45);
+                float effSmooth = _Smoothness * (1.0 - nVar * 0.90);
                 float3 H = normalize(toLamp + V);
-                float spec = pow(saturate(dot(N, H)), lerp(10.0, 38.0, _Smoothness)) * _Smoothness * (0.16 + _Metallic * 0.36) * (0.35 + spotGlow);
+                float spec = pow(saturate(dot(N, H)), lerp(10.0, 36.0, effSmooth)) * effSmooth * (0.16 + _Metallic * 0.36) * (0.35 + spotGlow) * (1.0 - nVar * 0.75);
 
                 half3 lit = albedo * (ambientConcrete + warmSpreadGlow) + half3(1.0h, 0.92h, 0.80h) * (half)spec;
 

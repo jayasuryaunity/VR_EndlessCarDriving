@@ -69,7 +69,7 @@ namespace EndlessCarDriving.Vehicle
                 mr.probeAnchor = src.probeAnchor;
                 groupRenderers[i] = mr;
             }
-            if (shadowMesh != null)
+            if (shadowMesh != null && transform.Find("CarModel/PlayerShadowProxy") == null && transform.Find("PlayerShadowProxy") == null)
             {
                 shadowRenderer = NewPart("Cockpit_Shadow", shadowMesh, gameObject.layer);
                 shadowRenderer.sharedMaterials = shadowMaterials;

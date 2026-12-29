@@ -90,6 +90,8 @@ Shader "EndlessCarDriving/URP_CityBuildingLit"
             float _EnvNightFactor;
             half4 _EnvSkyHorizonColor;
             half4 _EnvSkyZenithColor;
+            float _VRRenderMipBoost;
+            float _VRIsMirrorPass;
 
             float CityHash21(float2 p)
             {
@@ -137,11 +139,25 @@ Shader "EndlessCarDriving/URP_CityBuildingLit"
 
                 float camDist = length(IN.positionWS - _WorldSpaceCameraPos);
                 float windowCrisp = 1.0 - smoothstep(260.0, 680.0, camDist);
-                float mipBias = lerp(0.22, 0.75, saturate(camDist / 260.0));
+                float glassDistT = saturate((camDist - 12.0) / 85.0);
+                float mipBias = lerp(0.32, 1.05, glassDistT) + _VRRenderMipBoost;
 
                 half3 facadeAlbedo = SAMPLE_TEXTURE2D_BIAS(_BaseMap, sampler_BaseMap, bUV, mipBias).rgb;
-                float3 tNorm = UnpackNormalScale(SAMPLE_TEXTURE2D_BIAS(_BumpMap, sampler_BumpMap, bUV, mipBias), _BumpScale * isSideWall * (1.0 - saturate(camDist / 260.0)));
+                float3 tNorm = UnpackNormalScale(SAMPLE_TEXTURE2D_BIAS(_BumpMap, sampler_BumpMap, bUV, mipBias), _BumpScale * isSideWall * (1.0 - smoothstep(20.0, 95.0, camDist)) * (1.0 - _VRIsMirrorPass));
                 half4 maskSample = SAMPLE_TEXTURE2D_BIAS(_MaskMap, sampler_MaskMap, bUV, mipBias);
+
+                float winRaw = maskSample.r;
+                float smoothness = maskSample.g;
+                if (camDist < 28.0 && winRaw > 0.02 && winRaw < 0.98)
+                {
+                    float2 mStep = float2(0.0022, 0.0022);
+                    half4 mN = SAMPLE_TEXTURE2D_BIAS(_MaskMap, sampler_MaskMap, bUV + float2(0.0,  mStep.y), mipBias + 0.20);
+                    half4 mS = SAMPLE_TEXTURE2D_BIAS(_MaskMap, sampler_MaskMap, bUV + float2(0.0, -mStep.y), mipBias + 0.20);
+                    half4 mE = SAMPLE_TEXTURE2D_BIAS(_MaskMap, sampler_MaskMap, bUV + float2( mStep.x, 0.0), mipBias + 0.20);
+                    half4 mW = SAMPLE_TEXTURE2D_BIAS(_MaskMap, sampler_MaskMap, bUV + float2(-mStep.x, 0.0), mipBias + 0.20);
+                    winRaw     = winRaw     * 0.52 + (float)(mN.r + mS.r + mE.r + mW.r) * 0.12;
+                    smoothness = smoothness * 0.52 + (float)(mN.g + mS.g + mE.g + mW.g) * 0.12;
+                }
 
                 float3 geoN = normalize(IN.normalWS);
                 float3 upRef = abs(geoN.y) < 0.9 ? float3(0, 1, 0) : float3(0, 0, 1);
@@ -154,8 +170,8 @@ Shader "EndlessCarDriving/URP_CityBuildingLit"
                 float3 L = normalize(mainLight.direction);
                 float3 H = normalize(L + V);
 
-                float glassMask = maskSample.r * isSideWall * (1.0 - smoothstep(0.20, 0.35, role));
-                float smoothness = maskSample.g;
+                float winFw = clamp(fwidth(winRaw) * 1.15 + 0.04 + glassDistT * 0.08, 0.05, 0.30);
+                float glassMask = smoothstep(0.5 - winFw, 0.5 + winFw, winRaw) * isSideWall * (1.0 - smoothstep(0.20, 0.35, role));
                 float roomVar = maskSample.b;
                 float depthShade = maskSample.a;
 
@@ -167,18 +183,19 @@ Shader "EndlessCarDriving/URP_CityBuildingLit"
                 half3 stoneAlbedo = lerp(facadeAlbedo * _FacadeColor.rgb, _FacadeColor.rgb * 0.34h, (half)smoothstep(0.25, 0.45, role));
                 half3 solidLit = stoneAlbedo * (skyHemi + directLit);
 
-                // Toksvig Specular AA clamps derivative variance so distant tower mullions & glass never sparkle in VR
-                float3 dndx = ddx(N);
-                float3 dndy = ddy(N);
-                float nVar = saturate((dot(dndx, dndx) + dot(dndy, dndy)) * 1.15);
-                float aaSmooth = smoothness * (1.0 - nVar * 0.90);
-                float fresnel = pow(1.0 - saturate(dot(N, V)), 3.0) * (1.0 - nVar * 0.55);
-                float3 R = reflect(-V, N);
+                // Macro normal smoothing + foliage-style Specular/Fresnel AA stops VR window & mullion sparkle
+                float3 glassN = normalize(lerp(N, geoN, saturate(0.65 + glassDistT * 0.30)));
+                float3 dndx = ddx(glassN), dndy = ddy(glassN);
+                float3 vddx = ddx(V), vddy = ddy(V);
+                float nVar = saturate((dot(dndx, dndx) + dot(dndy, dndy) + (dot(vddx, vddx) + dot(vddy, vddy)) * 0.45) * 1.65);
+                float aaSmooth = smoothness * (1.0 - nVar * 0.92) * (1.0 - glassDistT * 0.65);
+                float fresnel = pow(max(1e-4, 1.0 - saturate(dot(glassN, V))), 3.0) * (1.0 - nVar * 0.72) * (1.0 - glassDistT * 0.45);
+                float3 R = reflect(-V, glassN);
                 half3 skyRefl = lerp(_EnvSkyHorizonColor.rgb, _EnvSkyZenithColor.rgb, (half)saturate(R.y * 0.85 + 0.12));
-                float sunSpec = pow(saturate(dot(N, H)), lerp(18.0, 92.0, aaSmooth)) * lerp(0.16, 0.82, aaSmooth) * (1.0 - nVar * 0.72);
+                float sunSpec = pow(max(1e-4, saturate(dot(glassN, H))), lerp(12.0, 40.0, aaSmooth)) * lerp(0.08, 0.56, aaSmooth * aaSmooth) * (1.0 - nVar * 0.78) * (1.0 - glassDistT * 0.65);
 
                 half3 glassLit = (facadeAlbedo * _GlassTint.rgb) * (skyHemi * 0.72h + directLit * 0.45h)
-                    + skyRefl * ((half)((0.26 + 0.74 * fresnel) * _GlassReflect * (1.0 - nVar * 0.45)))
+                    + skyRefl * ((half)((0.22 + 0.72 * fresnel) * _GlassReflect * (1.0 - nVar * 0.45)))
                     + (half3)mainLight.color * (half)sunSpec;
 
                 half3 surfaceCol = lerp(solidLit, glassLit, (half)(glassMask * lerp(0.55, 1.0, windowCrisp)));

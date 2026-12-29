@@ -137,18 +137,19 @@ Shader "EndlessCarDriving/URP_BiomeTerrain"
 
                 float2 rotXZ = float2(posWS.x * 0.866 - posWS.z * 0.5, posWS.x * 0.5 + posWS.z * 0.866);
                 float farScale = scale * 0.27;
+                float bias = 0.25;
                 half3 macroCol = 0.0h;
-                if (w.x > 0.0) macroCol += SAMPLE_TEXTURE2D(tex, samp, posWS.zy * farScale + float2(0.37, 0.19)).rgb * (half)w.x;
-                if (w.y > 0.0) macroCol += SAMPLE_TEXTURE2D(tex, samp, rotXZ * farScale + float2(0.13, 0.61)).rgb * (half)w.y;
-                if (w.z > 0.0) macroCol += SAMPLE_TEXTURE2D(tex, samp, posWS.xy * farScale + float2(0.53, 0.29)).rgb * (half)w.z;
+                if (w.x > 0.0) macroCol += SAMPLE_TEXTURE2D_BIAS(tex, samp, posWS.zy * farScale + float2(0.37, 0.19), bias).rgb * (half)w.x;
+                if (w.y > 0.0) macroCol += SAMPLE_TEXTURE2D_BIAS(tex, samp, rotXZ * farScale + float2(0.13, 0.61), bias).rgb * (half)w.y;
+                if (w.z > 0.0) macroCol += SAMPLE_TEXTURE2D_BIAS(tex, samp, posWS.xy * farScale + float2(0.53, 0.29), bias).rgb * (half)w.z;
 
                 if (camDist > 180.0)
                     return macroCol * 1.05h;
 
                 half3 nearCol = 0.0h;
-                if (w.x > 0.0) nearCol += SAMPLE_TEXTURE2D(tex, samp, posWS.zy * scale).rgb * (half)w.x;
-                if (w.y > 0.0) nearCol += SAMPLE_TEXTURE2D(tex, samp, posWS.xz * scale).rgb * (half)w.y;
-                if (w.z > 0.0) nearCol += SAMPLE_TEXTURE2D(tex, samp, posWS.xy * scale).rgb * (half)w.z;
+                if (w.x > 0.0) nearCol += SAMPLE_TEXTURE2D_BIAS(tex, samp, posWS.zy * scale, 0.18).rgb * (half)w.x;
+                if (w.y > 0.0) nearCol += SAMPLE_TEXTURE2D_BIAS(tex, samp, posWS.xz * scale, 0.18).rgb * (half)w.y;
+                if (w.z > 0.0) nearCol += SAMPLE_TEXTURE2D_BIAS(tex, samp, posWS.xy * scale, 0.18).rgb * (half)w.z;
 
                 half3 detailed = lerp(nearCol, nearCol * macroCol * 1.45h, 0.48h);
                 return lerp(detailed, macroCol * 1.05h, (half)smoothstep(70.0, 180.0, camDist));

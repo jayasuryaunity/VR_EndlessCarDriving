@@ -106,6 +106,19 @@ namespace EndlessCarDriving.Vehicle
         private float overrideBrake;
         private bool overrideNitro;
 
+        private float currentBrakePressure;
+        private float smoothedFrontSteerAngle;
+        private float driftIntensity;
+        private float currentTireSlip;
+        private float currentDriftAngleDeg;
+        private bool isDrifting;
+        private float nextSkidHapticTime;
+        private float brakeHapticClearTime;
+        private float skidHapticClearTime;
+        private int skidHapticHandsMask;
+        private TrailRenderer[] rearSkidTrails;
+        private Material skidTrailMat;
+
         private bool prevLeftXHeld;
         private float nextAllowedPauseToggleTime = -10f;
 
@@ -121,6 +134,10 @@ namespace EndlessCarDriving.Vehicle
         public bool IsNitroActive => nitroActive;
         public float NitroTorqueMult => nitroTorqueMult;
         public float NitroDrainPerSec => nitroDrainPerSec;
+        public float TireSlipNormalized => currentTireSlip;
+        public float DriftAngleDegrees => currentDriftAngleDeg;
+        public bool IsDrifting => isDrifting;
+        public float CurrentBrakePressure => currentBrakePressure;
         public int CurrentGear => gearShifter != null ? gearShifter.CurrentGear : 0;
         public int EffectiveForwardGear => prevEffectiveGear;
 
@@ -190,6 +207,7 @@ namespace EndlessCarDriving.Vehicle
             ConfigureRigidbody();
             ConfigureWheelSubstepsAndTraction();
             CacheInitialTransforms();
+            SetupRearSkidTrails();
             CacheDrivingRayInteractors();
             CacheControllerGrabRig();
             SyncControllerGrabRig();
@@ -208,6 +226,7 @@ namespace EndlessCarDriving.Vehicle
         {
             if (gm != null) gm.OnGameStateChanged -= HandleGameStateChanged;
             GameSettings.Changed -= HandleSettingsChanged;
+            if (skidTrailMat != null) Destroy(skidTrailMat);
         }
 
         // Gear mode changed in the pause menu: keep the gear, only change who shifts. Outside a run it counts from the next start.
@@ -240,7 +259,24 @@ namespace EndlessCarDriving.Vehicle
 
             float forwardSpeedMs = carRb != null ? Vector3.Dot(carRb.linearVelocity, transform.forward) : 0f;
             if (steeringWheel != null && !overrideInputsActive)
-                steeringWheel.UpdateSteering(forwardSpeedMs, isPlaying, leftUsedByShifter, rightUsedByShifter, Time.deltaTime);
+            {
+                float steerLoad = Mathf.Clamp01(currentTireSlip * 0.80f + Mathf.Abs(steeringWheel.SteerNormalized) * Mathf.Clamp01(Mathf.Abs(forwardSpeedMs) / 28f) * 0.45f);
+                steeringWheel.UpdateSteering(forwardSpeedMs, isPlaying, leftUsedByShifter, rightUsedByShifter, Time.deltaTime, steerLoad);
+            }
+
+            if (brakeHapticClearTime > 0f && Time.unscaledTime >= brakeHapticClearTime)
+            {
+                brakeHapticClearTime = 0f;
+                OVRInput.Controller brakeCtrl = GameSettings.GasHand.Value == 0 ? OVRInput.Controller.RTouch : OVRInput.Controller.LTouch;
+                GameSettings.Vibrate(0f, 0f, brakeCtrl);
+            }
+            if (skidHapticClearTime > 0f && Time.unscaledTime >= skidHapticClearTime)
+            {
+                skidHapticClearTime = 0f;
+                if ((skidHapticHandsMask & 1) != 0) GameSettings.Vibrate(0f, 0f, OVRInput.Controller.LTouch);
+                if ((skidHapticHandsMask & 2) != 0) GameSettings.Vibrate(0f, 0f, OVRInput.Controller.RTouch);
+                skidHapticHandsMask = 0;
+            }
 
             if (!isPlaying) return;
 
@@ -293,14 +329,21 @@ namespace EndlessCarDriving.Vehicle
             {
                 ApplyParkHold();
                 UpdateVisualWheels(Time.fixedDeltaTime);
+                UpdateSkidTrails(false);
                 currentThrottle = 0f;
+                currentBrakePressure = 0f;
+                driftIntensity = 0f;
+                currentTireSlip = 0f;
+                currentDriftAngleDeg = 0f;
+                isDrifting = false;
                 currentRpm = Mathf.Lerp(currentRpm, idleRpm, Time.fixedDeltaTime * 6f);
                 return;
             }
 
             float dt = Time.fixedDeltaTime;
             ReadPedalAndNitroInputs(out float throttle, out float brake, out bool nitroBtn);
-            if (Hold == RaceHold.CoolDown)
+            bool isCoolDown = Hold == RaceHold.CoolDown;
+            if (isCoolDown)
             {
                 throttle = 0f;
                 nitroBtn = false;
@@ -311,7 +354,12 @@ namespace EndlessCarDriving.Vehicle
             if (Hold == RaceHold.Grid)
             {
                 ApplyParkHold();
+                UpdateSkidTrails(false);
                 nitroActive = false;
+                currentBrakePressure = 0f;
+                driftIntensity = 0f;
+                currentTireSlip = 0f;
+                isDrifting = false;
                 currentRpm = Mathf.MoveTowards(currentRpm, Mathf.Lerp(idleRpm, redlineRpm * 0.7f, throttle), 5800f * dt);
                 UpdateVisualWheels(dt);
                 return;
@@ -321,15 +369,42 @@ namespace EndlessCarDriving.Vehicle
             float accelMult = gm != null ? gm.AccelMultiplier : 1f;
             float handleMult = gm != null ? gm.HandlingMultiplier : 1f;
 
-            // 1. Steering angle with progressive high-speed stability curve
-            float steerNorm = steeringWheel != null ? Mathf.Clamp(steeringWheel.SteerNormalized * GameSettings.SteeringSensitivity.Value, -1f, 1f) : 0f;
-            float signedSpeedKmh = Vector3.Dot(carRb.linearVelocity, transform.forward) * 3.6f;
-            float highSpeedDamp = Mathf.Lerp(1.0f, 0.55f, Mathf.Clamp01(Mathf.Abs(signedSpeedKmh) / 230f));
-            float steerAngle = steerNorm * maxFrontSteerAngle * highSpeedDamp * Mathf.Clamp(handleMult, 0.85f, 1.25f);
-            wheelFL.steerAngle = steerAngle;
-            wheelFR.steerAngle = steerAngle;
+            // 1. Real-life progressive steering curve + speed-sensitive lock + countersteer authority during drift
+            float rawSteer = steeringWheel != null ? steeringWheel.SteerNormalized : 0f;
+            float absRawSteer = Mathf.Abs(rawSteer);
+            float shapedSteer = absRawSteer <= 0.015f ? 0f : Mathf.Lerp(absRawSteer, Mathf.Pow(absRawSteer, 1.38f), 0.72f);
+            float steerNorm = Mathf.Sign(rawSteer) * Mathf.Clamp01(shapedSteer * GameSettings.SteeringSensitivity.Value);
 
-            ApplyLateralGrip(handleMult);
+            float fwdVel = Vector3.Dot(carRb.linearVelocity, transform.forward);
+            float rightVel = Vector3.Dot(carRb.linearVelocity, transform.right);
+            float signedSpeedKmh = fwdVel * 3.6f;
+            float absSpeedKmh = Mathf.Abs(signedSpeedKmh);
+
+            float highSpeedDamp = Mathf.Lerp(1.0f, 0.36f, Mathf.Pow(Mathf.Clamp01(absSpeedKmh / 235f), 0.85f));
+            float driftLockBonus = Mathf.Lerp(1.0f, 1.32f, currentTireSlip);
+            float targetSteerAngle = steerNorm * maxFrontSteerAngle * Mathf.Clamp(highSpeedDamp * driftLockBonus, 0.34f, 1.0f) * Mathf.Clamp(handleMult, 0.85f, 1.25f);
+            float rackRate = 175f * Mathf.Clamp(GameSettings.SteeringSensitivity.Value, 0.6f, 1.4f);
+            smoothedFrontSteerAngle = Mathf.MoveTowards(smoothedFrontSteerAngle, targetSteerAngle, rackRate * dt);
+            wheelFL.steerAngle = smoothedFrontSteerAngle;
+            wheelFR.steerAngle = smoothedFrontSteerAngle;
+
+            // 2. Smooth hydraulic brake pressure ramp & trail-brake drift dynamics (turning + braking induces controlled drift/skid)
+            float pressureRate = brake > currentBrakePressure ? 4.4f : 7.5f;
+            currentBrakePressure = isCoolDown ? brake : Mathf.MoveTowards(currentBrakePressure, brake, dt * pressureRate);
+
+            currentDriftAngleDeg = Mathf.Abs(fwdVel) > 1.5f ? Mathf.Atan2(rightVel, Mathf.Abs(fwdVel)) * Mathf.Rad2Deg : 0f;
+            int driftMode = GameSettings.DriftMode.Value; // 0 = GRIP/ABS, 1 = REAL, 2 = DRIFT
+            float speedFactor = Mathf.Clamp01((absSpeedKmh - 22f) / 72f);
+            float turnMag = Mathf.Clamp01((Mathf.Abs(steerNorm) - 0.10f) / 0.65f);
+            float targetDrift = (!isCoolDown && driftMode > 0 && currentBrakePressure > 0.16f && turnMag > 0.04f && speedFactor > 0.01f)
+                ? Mathf.Clamp01(currentBrakePressure * turnMag * speedFactor * (driftMode == 2 ? 1.45f : 1.08f))
+                : 0f;
+            if (targetDrift < driftIntensity && Mathf.Abs(currentDriftAngleDeg) > 8f && absSpeedKmh > 24f && throttle > 0.25f && driftMode > 0)
+                targetDrift = Mathf.Max(targetDrift, Mathf.Clamp01(Mathf.Abs(currentDriftAngleDeg) / 28f) * 0.65f);
+            driftIntensity = Mathf.MoveTowards(driftIntensity, targetDrift, dt * (targetDrift > driftIntensity ? 5.2f : 2.1f));
+            isDrifting = absSpeedKmh > 20f && (driftIntensity > 0.22f || Mathf.Abs(currentDriftAngleDeg) > 6.5f);
+
+            ApplyLateralGrip(handleMult, driftIntensity, driftMode);
 
             // 2. Determine Transmission State (P / R / N / D Auto 1..10 / M1..M10)
             bool use10Speed = gearShifter == null || gearShifter.LayoutMode == VRGearShifter.ShifterLayout.LexusDirectShift10Speed;
@@ -397,7 +472,8 @@ namespace EndlessCarDriving.Vehicle
             {
                 float targetNeutralRpm = Mathf.Lerp(idleRpm, redlineRpm * 0.94f, throttle);
                 currentRpm = Mathf.MoveTowards(currentRpm, targetNeutralRpm, (throttle > 0.05f ? 5800f : 2700f) * dt);
-                SetAllWheelTorques(0f, GameSettings.BrakeShare(brake) * maxBrakeTorqueNm + 8f);
+                float neutralBrake = ComputeProgressiveBrakeTorque(currentBrakePressure, absSpeedKmh, isCoolDown) + 8f;
+                SetAllWheelTorques(0f, neutralBrake, absSpeedKmh, isCoolDown);
             }
             else
             {
@@ -412,7 +488,7 @@ namespace EndlessCarDriving.Vehicle
                 float torqueCurve = 0.66f + 0.34f * Mathf.Sin(Mathf.Clamp01((rpmNorm - 0.14f) / 0.80f) * Mathf.PI);
 
                 float driveTorquePerWheel = 0f;
-                float totalBrakeTorque = GameSettings.BrakeShare(brake) * maxBrakeTorqueNm;
+                float totalBrakeTorque = ComputeProgressiveBrakeTorque(currentBrakePressure, absSpeedKmh, isCoolDown);
 
                 if (overGearLimit || shiftCutting)
                 {
@@ -423,7 +499,6 @@ namespace EndlessCarDriving.Vehicle
                 else if (throttle > 0.02f)
                 {
                     // Progressive low-speed clutch/throttle ramp prevents WheelCollider static stick-slip shutter on launch
-                    float absSpeedKmh = Mathf.Abs(signedSpeedKmh);
                     float rampRate = absSpeedKmh < 22f ? 7.5f : 20f;
                     launchThrottleSmoothed = Mathf.MoveTowards(launchThrottleSmoothed, throttle, dt * rampRate);
                     float launchTorqueEnvelope = Mathf.Lerp(0.62f, 1.0f, Mathf.Clamp01(absSpeedKmh / 14f));
@@ -436,22 +511,28 @@ namespace EndlessCarDriving.Vehicle
                 {
                     launchThrottleSmoothed = Mathf.MoveTowards(launchThrottleSmoothed, 0f, dt * 24f);
                     totalBrakeTorque += Mathf.Abs(ratio) * 6f;
-                    if (Mathf.Abs(signedSpeedKmh) < 1.5f)
+                    if (absSpeedKmh < 1.5f)
                         totalBrakeTorque = Mathf.Max(totalBrakeTorque, 120f);
                 }
 
-                SetAllWheelTorques(driveTorquePerWheel, totalBrakeTorque);
+                SetAllWheelTorques(driveTorquePerWheel, totalBrakeTorque, absSpeedKmh, isCoolDown);
 
                 if (nitroActive && AnyWheelGrounded())
                     carRb.AddForce(transform.forward * nitroForwardForceN, ForceMode.Force);
             }
 
-            // 5. Anti-roll bars + aerodynamic downforce
+            // 5. Controlled Drift Yaw + Anti-Spin Countersteer Guard + Anti-Roll + Aero Downforce
+            bool anyGrounded = AnyWheelGrounded();
+            if (anyGrounded && !isCoolDown && absSpeedKmh > 18f)
+                ApplyDriftYawStability(steerNorm, absSpeedKmh, speedFactor, driftMode);
+
             ApplyAntiRollBar(wheelFL, wheelFR);
             ApplyAntiRollBar(wheelRL, wheelRR);
-            if (AnyWheelGrounded())
+            if (anyGrounded)
                 carRb.AddForce(-transform.up * (downforcePerMs * carRb.linearVelocity.magnitude), ForceMode.Force);
 
+            SampleTireSlipAndHaptics(absSpeedKmh, dt);
+            UpdateSkidTrails(anyGrounded && absSpeedKmh > 15f && currentTireSlip > 0.22f);
             UpdateVisualWheels(dt);
         }
 
@@ -514,6 +595,12 @@ namespace EndlessCarDriving.Vehicle
             nitroActive = false;
             currentRpm = idleRpm;
             currentThrottle = 0f;
+            currentBrakePressure = 0f;
+            smoothedFrontSteerAngle = 0f;
+            driftIntensity = 0f;
+            currentTireSlip = 0f;
+            currentDriftAngleDeg = 0f;
+            isDrifting = false;
             launchThrottleSmoothed = 0f;
             activeForwardGear = 1;
             prevEffectiveGear = 0;
@@ -523,6 +610,7 @@ namespace EndlessCarDriving.Vehicle
             steeringWheel?.ResetWheel();
             ApplyParkHold();
             UpdateVisualWheels(0f);
+            ClearSkidTrails();
         }
 
         private void ResetVelocitiesAndHoldClearForLaunch()
@@ -536,17 +624,25 @@ namespace EndlessCarDriving.Vehicle
             nitroActive = false;
             currentRpm = idleRpm;
             currentThrottle = 0f;
+            currentBrakePressure = 0f;
+            smoothedFrontSteerAngle = 0f;
+            driftIntensity = 0f;
+            currentTireSlip = 0f;
+            currentDriftAngleDeg = 0f;
+            isDrifting = false;
             launchThrottleSmoothed = 0f;
             activeForwardGear = 1;
             prevEffectiveGear = 0;
             downshiftBlipBoost = 0f;
             CurrentSpeedKmh = 0f;
             SetAllWheelTorques(0f, 0f);
+            ClearSkidTrails();
         }
 
         private void ApplyParkHold()
         {
             SetAllWheelTorques(0f, maxBrakeTorqueNm);
+            smoothedFrontSteerAngle = 0f;
             wheelFL.steerAngle = 0f;
             wheelFR.steerAngle = 0f;
             if (carRb != null && carRb.linearVelocity.sqrMagnitude < 0.25f)
@@ -556,7 +652,20 @@ namespace EndlessCarDriving.Vehicle
             }
         }
 
-        private void SetAllWheelTorques(float motorPerWheel, float brakePerWheel)
+        private float ComputeProgressiveBrakeTorque(float brakePressure, float absSpeedKmh, bool isCoolDown)
+        {
+            float baseTorque = GameSettings.BrakeShare(brakePressure) * maxBrakeTorqueNm;
+            if (isCoolDown) return baseTorque;
+
+            // Real hydraulic deceleration envelope: carries momentum smoothly from highway speeds (~0.85-1.0G)
+            // instead of slamming to a sudden stop, and firms up cleanly below 12 km/h for full stop.
+            float speedBrakeEnvelope = Mathf.Lerp(1.0f, 0.50f, Mathf.Clamp01((absSpeedKmh - 12f) / 115f));
+            // Keep rolling momentum alive during trail-brake drifts instead of stopping dead mid-slide
+            float driftMomentumKeep = Mathf.Lerp(1.0f, 0.62f, driftIntensity);
+            return baseTorque * speedBrakeEnvelope * driftMomentumKeep;
+        }
+
+        private void SetAllWheelTorques(float motorPerWheel, float brakePerWheel, float absSpeedKmh = 0f, bool isCoolDown = false)
         {
             // Balanced AWD-assisted RWD bias (32.5% front / 67.5% rear) prevents straight-line M1 wheelspin drift
             float clampedMotor = Mathf.Clamp(motorPerWheel, -1450f, 1650f);
@@ -565,25 +674,189 @@ namespace EndlessCarDriving.Vehicle
             wheelRL.motorTorque = clampedMotor * 1.35f;
             wheelRR.motorTorque = clampedMotor * 1.35f;
 
-            wheelFL.brakeTorque = brakePerWheel * 1.15f;
-            wheelFR.brakeTorque = brakePerWheel * 1.15f;
-            wheelRL.brakeTorque = brakePerWheel * 0.85f;
-            wheelRR.brakeTorque = brakePerWheel * 0.85f;
+            // Shift brake bias rearward during trail-brake drift so front steers freely while rear kicks out cleanly
+            float frontMult = isCoolDown ? 1.15f : Mathf.Lerp(1.12f, 0.55f, driftIntensity);
+            float rearMult = isCoolDown ? 0.85f : Mathf.Lerp(0.88f, 1.22f, driftIntensity);
+
+            float bFL = brakePerWheel * frontMult;
+            float bFR = brakePerWheel * frontMult;
+            float bRL = brakePerWheel * rearMult;
+            float bRR = brakePerWheel * rearMult;
+
+            // Real ABS modulation protects front steering & prevents full wheel lockup at speed
+            if (!isCoolDown && absSpeedKmh > 14f && brakePerWheel > 120f)
+            {
+                if (wheelFL.GetGroundHit(out WheelHit hFL) && Mathf.Abs(hFL.forwardSlip) > 0.34f) bFL *= 0.42f;
+                if (wheelFR.GetGroundHit(out WheelHit hFR) && Mathf.Abs(hFR.forwardSlip) > 0.34f) bFR *= 0.42f;
+                if (driftIntensity < 0.25f)
+                {
+                    if (wheelRL.GetGroundHit(out WheelHit hRL) && Mathf.Abs(hRL.forwardSlip) > 0.36f) bRL *= 0.45f;
+                    if (wheelRR.GetGroundHit(out WheelHit hRR) && Mathf.Abs(hRR.forwardSlip) > 0.36f) bRR *= 0.45f;
+                }
+            }
+
+            wheelFL.brakeTorque = bFL;
+            wheelFR.brakeTorque = bFR;
+            wheelRL.brakeTorque = bRL;
+            wheelRR.brakeTorque = bRR;
         }
 
-        private void ApplyLateralGrip(float handleMult)
+        private void ApplyLateralGrip(float handleMult, float driftAmount = 0f, int driftMode = 1)
         {
-            float stiffness = 2.45f * Mathf.Clamp(handleMult, 0.85f, 1.35f);
+            float baseStiff = 2.45f * Mathf.Clamp(handleMult, 0.85f, 1.35f);
+            float frontStiff = Mathf.Lerp(baseStiff, baseStiff * 0.90f, driftAmount);
+            float rearDrop = driftMode == 2 ? 0.30f : (driftMode == 1 ? 0.43f : 0.96f);
+            float rearStiff = Mathf.Lerp(baseStiff, baseStiff * rearDrop, driftAmount);
+
+            SetSideStiff(wheelFL, frontStiff);
+            SetSideStiff(wheelFR, frontStiff);
+            SetSideStiff(wheelRL, rearStiff);
+            SetSideStiff(wheelRR, rearStiff);
+        }
+
+        private static void SetSideStiff(WheelCollider wc, float stiffness)
+        {
+            if (wc == null) return;
+            var sf = wc.sidewaysFriction;
+            if (Mathf.Abs(sf.stiffness - stiffness) > 0.02f)
+            {
+                sf.stiffness = stiffness;
+                wc.sidewaysFriction = sf;
+            }
+        }
+
+        private void ApplyDriftYawStability(float steerNorm, float absSpeedKmh, float speedFactor, int driftMode)
+        {
+            if (carRb == null || driftMode <= 0) return;
+
+            float maxDriftDeg = driftMode == 2 ? 32f : 20f;
+            float absAngle = Mathf.Abs(currentDriftAngleDeg);
+
+            if (driftIntensity > 0.08f && absAngle < maxDriftDeg * 0.85f)
+            {
+                float initYaw = Mathf.Sign(steerNorm) * driftIntensity * speedFactor * (driftMode == 2 ? 4400f : 3100f);
+                carRb.AddTorque(transform.up * initYaw, ForceMode.Force);
+            }
+
+            // Countersteer / anti-spin stabilizer keeps VR highway drifts crisp (15-25 deg Real, up to 32 deg Drift)
+            if (absAngle > 3.5f)
+            {
+                float excess = Mathf.Clamp01((absAngle - maxDriftDeg * 0.45f) / (maxDriftDeg * 0.55f));
+                float yawSpeed = carRb.angularVelocity.y;
+                float stabilize = -Mathf.Sign(currentDriftAngleDeg) * excess * (driftMode == 2 ? 5800f : 8600f)
+                                  - yawSpeed * Mathf.Lerp(1600f, 7400f, excess);
+                // Turning steering wheel with the slide (countersteering) adds instant recovery bite
+                bool counterSteering = steerNorm * currentDriftAngleDeg > 0.04f;
+                if (counterSteering)
+                    stabilize += steerNorm * Mathf.Clamp01(absAngle / maxDriftDeg) * 3800f;
+
+                carRb.AddTorque(transform.up * stabilize, ForceMode.Force);
+            }
+        }
+
+        private void SampleTireSlipAndHaptics(float absSpeedKmh, float dt)
+        {
+            float maxSideSlip = 0f;
+            bool absTriggering = false;
             WheelCollider[] cols = { wheelFL, wheelFR, wheelRL, wheelRR };
             for (int i = 0; i < cols.Length; i++)
             {
-                if (cols[i] == null) continue;
-                var sf = cols[i].sidewaysFriction;
-                if (Mathf.Abs(sf.stiffness - stiffness) > 0.02f)
+                if (cols[i] == null || !cols[i].GetGroundHit(out WheelHit hit)) continue;
+                float s = Mathf.Abs(hit.sidewaysSlip);
+                if (s > maxSideSlip) maxSideSlip = s;
+                if (i < 2 && currentBrakePressure > 0.25f && absSpeedKmh > 16f && Mathf.Abs(hit.forwardSlip) > 0.30f)
+                    absTriggering = true;
+            }
+
+            float kinSlip = absSpeedKmh > 16f ? Mathf.Clamp01((Mathf.Abs(currentDriftAngleDeg) - 4f) / 22f) : 0f;
+            float wheelSlip = absSpeedKmh > 16f ? Mathf.Clamp01((maxSideSlip - 0.16f) / 0.42f) : 0f;
+            float targetSlip = Mathf.Clamp01(Mathf.Max(kinSlip, driftIntensity * 0.85f, wheelSlip));
+            currentTireSlip = Mathf.MoveTowards(currentTireSlip, targetSlip, dt * 10f);
+
+            if (Time.unscaledTime >= nextSkidHapticTime && (currentTireSlip > 0.22f || absTriggering))
+            {
+                nextSkidHapticTime = Time.unscaledTime + 0.055f;
+                if (absTriggering)
                 {
-                    sf.stiffness = stiffness;
-                    cols[i].sidewaysFriction = sf;
+                    OVRInput.Controller brakeCtrl = GameSettings.GasHand.Value == 0 ? OVRInput.Controller.RTouch : OVRInput.Controller.LTouch;
+                    GameSettings.Vibrate(0.28f, 0.20f * currentBrakePressure, brakeCtrl);
+                    brakeHapticClearTime = Time.unscaledTime + 0.032f;
                 }
+                if (currentTireSlip > 0.22f && steeringWheel != null && steeringWheel.IsGrabbed)
+                {
+                    float amp = Mathf.Lerp(0.06f, 0.28f, currentTireSlip);
+                    skidHapticHandsMask = 0;
+                    if (steeringWheel.IsLeftHandGrabbing) { GameSettings.Vibrate(0.55f, amp, OVRInput.Controller.LTouch); skidHapticHandsMask |= 1; }
+                    if (steeringWheel.IsRightHandGrabbing) { GameSettings.Vibrate(0.55f, amp, OVRInput.Controller.RTouch); skidHapticHandsMask |= 2; }
+                    if (skidHapticHandsMask != 0) skidHapticClearTime = Time.unscaledTime + 0.038f;
+                }
+            }
+        }
+
+        private void SetupRearSkidTrails()
+        {
+            Shader sh = Shader.Find("Sprites/Default");
+            if (sh == null) sh = Shader.Find("Universal Render Pipeline/Unlit");
+            if (sh == null) return;
+
+            skidTrailMat = new Material(sh) { name = "RuntimeMat_TireSkid" };
+            Color col = new Color(0.04f, 0.04f, 0.05f, 0.44f);
+            if (skidTrailMat.HasProperty("_Color")) skidTrailMat.SetColor("_Color", col);
+            if (skidTrailMat.HasProperty("_BaseColor")) skidTrailMat.SetColor("_BaseColor", col);
+
+            rearSkidTrails = new TrailRenderer[2];
+            string[] names = { "_SkidTrail_RL", "_SkidTrail_RR" };
+            WheelCollider[] rears = { wheelRL, wheelRR };
+            for (int i = 0; i < 2; i++)
+            {
+                if (rears[i] == null) continue;
+                var go = new GameObject(names[i]);
+                go.transform.SetParent(transform, false);
+                var tr = go.AddComponent<TrailRenderer>();
+                tr.sharedMaterial = skidTrailMat;
+                tr.time = 1.6f;
+                tr.minVertexDistance = 0.22f;
+                tr.startWidth = 0.26f;
+                tr.endWidth = 0.24f;
+                tr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                tr.receiveShadows = false;
+                tr.emitting = false;
+                var g = new Gradient();
+                g.SetKeys(
+                    new[] { new GradientColorKey(col, 0f), new GradientColorKey(col, 1f) },
+                    new[] { new GradientAlphaKey(0.42f, 0f), new GradientAlphaKey(0f, 1f) });
+                tr.colorGradient = g;
+                rearSkidTrails[i] = tr;
+            }
+        }
+
+        private void UpdateSkidTrails(bool emit)
+        {
+            if (rearSkidTrails == null) return;
+            WheelCollider[] rears = { wheelRL, wheelRR };
+            for (int i = 0; i < 2; i++)
+            {
+                var tr = rearSkidTrails[i];
+                var wc = rears[i];
+                if (tr == null || wc == null) continue;
+                bool g = false;
+                if (emit && wc.GetGroundHit(out WheelHit hit))
+                {
+                    tr.transform.position = hit.point + Vector3.up * 0.03f;
+                    g = true;
+                }
+                tr.emitting = g;
+            }
+        }
+
+        private void ClearSkidTrails()
+        {
+            if (rearSkidTrails == null) return;
+            for (int i = 0; i < rearSkidTrails.Length; i++)
+            {
+                if (rearSkidTrails[i] == null) continue;
+                rearSkidTrails[i].emitting = false;
+                rearSkidTrails[i].Clear();
             }
         }
 

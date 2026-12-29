@@ -316,14 +316,62 @@ namespace EndlessCarDriving.UI
 
         private void BuildCar()
         {
-            choicePitch = 142f; // two choices and four sliders
+            RectTransform pageRoot = page;
+            var tabHandling = NewRect("Tab_SteeringBrake", pageRoot, Vector2.zero, pageRoot.sizeDelta);
+            var tabCabin = NewRect("Tab_CabinSeat", pageRoot, Vector2.zero, pageRoot.sizeDelta);
+            int activeTab = 0;
+
+            const float tabGap = 22f;
+            float tabW = (ContentWidth - tabGap) * 0.5f;
+            Action<int> setTab = null;
+            var btnHandling = NewButton("TabBtn_Handling", pageRoot, new Vector2(ContentX - tabW * 0.5f - tabGap * 0.5f, 308f), new Vector2(tabW, 60f), "pill_active", () => setTab?.Invoke(0));
+            var imgHandling = (Image)btnHandling.targetGraphic;
+            var lblHandling = NewText("Label", btnHandling.transform, Vector2.zero, new Vector2(tabW - 14f, 50f), "STEERING & BRAKE", 28f, Cream, TextAlignmentOptions.Center);
+
+            var btnCabin = NewButton("TabBtn_Cabin", pageRoot, new Vector2(ContentX + tabW * 0.5f + tabGap * 0.5f, 308f), new Vector2(tabW, 60f), "pill_idle", () => setTab?.Invoke(1));
+            var imgCabin = (Image)btnCabin.targetGraphic;
+            var lblCabin = NewText("Label", btnCabin.transform, Vector2.zero, new Vector2(tabW - 14f, 50f), "CABIN & SEAT", 28f, Ice, TextAlignmentOptions.Center);
+
+            setTab = t =>
+            {
+                activeTab = t;
+                tabHandling.gameObject.SetActive(activeTab == 0);
+                tabCabin.gameObject.SetActive(activeTab == 1);
+                Refresh();
+            };
+            refreshers.Add(() =>
+            {
+                bool hOn = activeTab == 0;
+                imgHandling.sprite = Sprite(hOn ? "pill_active" : "pill_idle");
+                lblHandling.color = hOn ? Cream : Ice;
+                imgCabin.sprite = Sprite(!hOn ? "pill_active" : "pill_idle");
+                lblCabin.color = !hOn ? Cream : Ice;
+            });
+
+            // Page 1: Real-life Steering & Braking tuning
+            page = tabHandling;
+            rowY = 228f;
+            choicePitch = 132f;
+            AddChoice(GameSettings.SteeringLock);
+            AddChoice(GameSettings.DriftMode);
+            rowY -= 4f;
+            AddSlider(GameSettings.SteeringSensitivity);
+            AddSlider(GameSettings.SteeringWeight);
+            AddSlider(GameSettings.BrakeSensitivity);
+
+            // Page 2: Cabin layout & Gear mode
+            page = tabCabin;
+            rowY = 228f;
+            choicePitch = 152f;
             AddChoice(GameSettings.SteeringSide);
             AddChoice(GameSettings.GearMode);
-            rowY -= 12f;
-            AddSlider(GameSettings.SteeringSensitivity);
-            AddSlider(GameSettings.BrakeSensitivity);
+            rowY -= 10f;
             AddSlider(GameSettings.SeatHeight);
             AddSlider(GameSettings.SeatForward);
+
+            page = pageRoot;
+            tabHandling.gameObject.SetActive(true);
+            tabCabin.gameObject.SetActive(false);
         }
 
         private void BuildGraphics()
