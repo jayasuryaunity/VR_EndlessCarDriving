@@ -7,6 +7,7 @@ namespace EndlessCarDriving.Vehicle
 {
     /// <summary>
     /// Draws only the triangles of the player car that can be seen from the driver's seat, baked by CockpitVisibilityBaker.
+    /// The large meshes are cut into the part ahead and two parts behind the seat, so looking at the road skips the rear seats.
     /// As soon as the head leaves the baked volume (leaning out of the window, standing up) the complete car is drawn again.
     /// </summary>
     [DefaultExecutionOrder(200)]
@@ -28,7 +29,12 @@ namespace EndlessCarDriving.Vehicle
         [SerializeField] private Vector3 headCenter;         // in the space of this transform
         [SerializeField] private Vector3 headExtents;
 
-        private MeshRenderer[] groupRenderers;
+        private const int SplitTriangles = 3000;  // smaller meshes are not worth more draw calls
+        private const float RearOffset = 0.25f;   // the cut, this far behind the middle of the head volume
+
+        private readonly List<MeshRenderer> groupRenderers = new List<MeshRenderer>();
+        private readonly List<MeshRenderer> groupSources = new List<MeshRenderer>(); // same order as groupRenderers
+        private readonly List<Mesh> pieces = new List<Mesh>();
         private MeshRenderer shadowRenderer;
         private ShadowCastingMode[] unseenShadows;
         private HashSet<MeshRenderer> covered;
@@ -56,18 +62,18 @@ namespace EndlessCarDriving.Vehicle
         {
             if (bakeRoot == null || groups == null || groups.Length == 0) { enabled = false; return; }
 
-            groupRenderers = new MeshRenderer[groups.Length];
-            for (int i = 0; i < groups.Length; i++)
+            foreach (Group group in groups)
             {
-                MeshRenderer src = groups[i].source;
-                MeshRenderer mr = NewPart("Cockpit_" + groups[i].mesh.name, groups[i].mesh, src.gameObject.layer);
-                mr.sharedMaterial = src.sharedMaterial;
-                mr.shadowCastingMode = ShadowCastingMode.Off;
-                mr.receiveShadows = src.receiveShadows;
-                mr.lightProbeUsage = src.lightProbeUsage;
-                mr.reflectionProbeUsage = src.reflectionProbeUsage;
-                mr.probeAnchor = src.probeAnchor;
-                groupRenderers[i] = mr;
+                if (!group.mesh.isReadable || group.mesh.GetIndexCount(0) / 3 < SplitTriangles)
+                {
+                    AddGroupPart(group.mesh, group.source);
+                    continue;
+                }
+                foreach (Mesh piece in Split(group.mesh))
+                {
+                    pieces.Add(piece);
+                    AddGroupPart(piece, group.source);
+                }
             }
             if (shadowMesh != null && transform.Find("CarModel/PlayerShadowProxy") == null && transform.Find("PlayerShadowProxy") == null)
             {
@@ -82,6 +88,88 @@ namespace EndlessCarDriving.Vehicle
             Apply(false);
         }
 
+        private void AddGroupPart(Mesh mesh, MeshRenderer src)
+        {
+            MeshRenderer mr = NewPart("Cockpit_" + mesh.name, mesh, src.gameObject.layer);
+            mr.sharedMaterial = src.sharedMaterial;
+            mr.shadowCastingMode = ShadowCastingMode.Off;
+            mr.receiveShadows = src.receiveShadows;
+            mr.lightProbeUsage = src.lightProbeUsage;
+            mr.reflectionProbeUsage = src.reflectionProbeUsage;
+            mr.probeAnchor = src.probeAnchor;
+            groupRenderers.Add(mr);
+            groupSources.Add(src);
+        }
+
+        /// <summary>Sorts every triangle into ahead, behind on the left or behind on the right of the head. None is lost or changed.</summary>
+        private List<Mesh> Split(Mesh mesh)
+        {
+            Vector3[] vertices = mesh.vertices, normals = mesh.normals;
+            Vector4[] tangents = mesh.tangents;
+            Vector2[] uv = mesh.uv;
+            Color[] colors = mesh.colors;
+            int[] triangles = mesh.triangles;
+
+            Matrix4x4 toCar = transform.worldToLocalMatrix * bakeRoot.localToWorldMatrix;
+            var place = new Vector3[vertices.Length];
+            for (int i = 0; i < place.Length; i++)
+            {
+                place[i] = toCar.MultiplyPoint3x4(vertices[i]);
+                if (bakeRoot.localScale.x < 0f) place[i].x = -place[i].x;
+            }
+
+            float cut = headCenter.z - RearOffset;
+            var indices = new[] { new List<int>(triangles.Length), new List<int>(), new List<int>() };
+            for (int t = 0; t < triangles.Length; t += 3)
+            {
+                Vector3 a = place[triangles[t]], b = place[triangles[t + 1]], c = place[triangles[t + 2]];
+                bool ahead = a.z >= cut || b.z >= cut || c.z >= cut;
+                List<int> list = indices[ahead ? 0 : (a.x + b.x + c.x) / 3f <= headCenter.x ? 1 : 2];
+                for (int k = 0; k < 3; k++) list.Add(triangles[t + k]);
+            }
+
+            var result = new List<Mesh>(3);
+            var map = new int[vertices.Length];
+            string[] names = { "_Front", "_RearL", "_RearR" };
+            for (int p = 0; p < indices.Length; p++)
+            {
+                List<int> list = indices[p];
+                if (list.Count == 0) continue;
+                Array.Fill(map, -1);
+                var used = new List<int>();
+                for (int i = 0; i < list.Count; i++)
+                {
+                    int v = list[i];
+                    if (map[v] < 0) { map[v] = used.Count; used.Add(v); }
+                    list[i] = map[v];
+                }
+
+                T[] Pick<T>(T[] all)
+                {
+                    if (all.Length != vertices.Length) return null;
+                    var part = new T[used.Count];
+                    for (int i = 0; i < part.Length; i++) part[i] = all[used[i]];
+                    return part;
+                }
+                var piece = new Mesh { name = mesh.name + names[p], hideFlags = HideFlags.DontSave, indexFormat = used.Count > 65000 ? IndexFormat.UInt32 : IndexFormat.UInt16 };
+                piece.vertices = Pick(vertices);
+                piece.normals = Pick(normals);
+                piece.tangents = Pick(tangents);
+                piece.uv = Pick(uv);
+                piece.colors = Pick(colors);
+                piece.SetTriangles(list, 0);
+                piece.RecalculateBounds();
+                result.Add(piece);
+            }
+            return result;
+        }
+
+        private void OnDestroy()
+        {
+            foreach (Mesh piece in pieces) Destroy(piece);
+            pieces.Clear();
+        }
+
         private MeshRenderer NewPart(string partName, Mesh mesh, int layer)
         {
             var go = new GameObject(partName) { layer = layer };
@@ -92,7 +180,7 @@ namespace EndlessCarDriving.Vehicle
 
         private void OnDisable()
         {
-            if (groupRenderers != null) Apply(false);
+            if (groupRenderers.Count > 0) Apply(false);
         }
 
         private void LateUpdate()
@@ -113,10 +201,10 @@ namespace EndlessCarDriving.Vehicle
             if (inside != seated) Apply(inside);
 
             if (!seated) return;
-            for (int i = 0; i < groups.Length; i++)
+            for (int i = 0; i < groupRenderers.Count; i++)
             {
                 // The paint picker swaps the material of the original parts
-                Material m = groups[i].source.sharedMaterial;
+                Material m = groupSources[i].sharedMaterial;
                 if (groupRenderers[i].sharedMaterial != m) groupRenderers[i].sharedMaterial = m;
             }
         }

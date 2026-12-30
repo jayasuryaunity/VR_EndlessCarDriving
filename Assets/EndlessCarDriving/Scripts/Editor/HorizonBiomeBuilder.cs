@@ -56,8 +56,8 @@ namespace EndlessCarDriving.EditorTools
             public Material[] pineMats;
 
             public Mesh[] boulderMeshes = new Mesh[4]; // Subdiv-2 (320 tri) organic cragged boulders
-            public Mesh[] mesaMeshes    = new Mesh[4]; // 32-sided fluted Navajo sandstone mesas
-            public Mesh sandstoneArchMesh;             // 18-segment sculpted arch
+            public Mesh[] mesaMeshes    = new Mesh[4]; // sandstone buttes from DesertRockBuilder
+            public Mesh sandstoneArchMesh;             // natural arch from DesertRockBuilder
             public Mesh[] saguaroMeshes = new Mesh[2]; // 1-arm & 2-arm fluted cacti
             public Mesh agaveMesh;                     // Agave rosette
             public Mesh gutter120mMesh;                // +/-12.70m highway curbs over 0..120m
@@ -1065,25 +1065,13 @@ namespace EndlessCarDriving.EditorTools
                     $"{MeshOutDir}/Mesh_Prop_Boulder_{i}.asset");
             }
 
-            // 2. 32-sided fluted Navajo sandstone Monument-Valley mesas/buttes (smooth normals, base at y=0)
-            Color mesaCol = new Color(1.0f, 0.5f, 0.0f, 0.94f);
-            float[] mesaRx = { 1.00f, 1.15f, 0.88f, 1.25f };
-            float[] mesaRz = { 0.86f, 0.92f, 1.05f, 0.84f };
+            // 2. Smooth shading for the boulders, sandstone buttes (base at y=0) and the natural arch
             for (int i = 0; i < 4; i++)
             {
-                var mb = new SimpleMeshBuilder();
-                AddStratifiedMesa(mb, Vector3.zero, mesaRx[i], mesaRz[i], 2.2f, 32, 41 + i * 29, mesaCol);
-                lib.mesaMeshes[i] = SaveMeshAsset(mb.ToMesh($"Mesh_Prop_Mesa_{i}", recalcNormals: false),
-                    $"{MeshOutDir}/Mesh_Prop_Mesa_{i}.asset");
+                lib.boulderMeshes[i] = DesertRockBuilder.SmoothBoulder(i);
+                lib.mesaMeshes[i] = DesertRockBuilder.BuildButte(i);
             }
-
-            // 3. 18-segment curved natural sandstone arch
-            {
-                var mb = new SimpleMeshBuilder();
-                AddSculptedSandstoneArch18(mb, Vector3.zero, spanRadius: 16f, tubeRadius: 3.4f, yawDeg: 0f, mesaCol);
-                lib.sandstoneArchMesh = SaveMeshAsset(mb.ToMesh("Mesh_Prop_SandstoneArch", recalcNormals: true),
-                    $"{MeshOutDir}/Mesh_Prop_SandstoneArch.asset");
-            }
+            lib.sandstoneArchMesh = DesertRockBuilder.BuildArch();
 
             // 4. Fluted Saguaro cacti (0 = 1-arm, 1 = 2-arm) & Agave rosette
             for (int i = 0; i < 2; i++)
@@ -1445,43 +1433,6 @@ namespace EndlessCarDriving.EditorTools
                 EmitSub1(m01, v1, m12);
                 EmitSub1(m20, m12, v2);
                 EmitSub1(m01, m12, m20);
-            }
-        }
-
-        private static void AddSculptedSandstoneArch18(SimpleMeshBuilder mb, Vector3 baseCenter, float spanRadius, float tubeRadius, float yawDeg, Color col)
-        {
-            const int arcSegs = 18;
-            const int ringSegs = 12;
-            Quaternion rot = Quaternion.Euler(0f, yawDeg, 0f);
-            Vector3[,] rings = new Vector3[arcSegs + 1, ringSegs];
-
-            for (int i = 0; i <= arcSegs; i++)
-            {
-                float t = i / (float)arcSegs;
-                float theta = Mathf.Lerp(-0.08f * Mathf.PI, 1.08f * Mathf.PI, t);
-                Vector3 spine = new Vector3(Mathf.Cos(theta) * spanRadius, Mathf.Sin(theta) * spanRadius * 1.15f, 0f);
-                Vector3 tang  = new Vector3(-Mathf.Sin(theta), Mathf.Cos(theta) * 1.15f, 0f).normalized;
-                Vector3 binrm = Vector3.Cross(tang, Vector3.forward).normalized;
-
-                float rMul = Mathf.Lerp(1.55f, 0.78f, Mathf.Sin(t * Mathf.PI));
-                for (int j = 0; j < ringSegs; j++)
-                {
-                    float phi = (j / (float)ringSegs) * Mathf.PI * 2f;
-                    float crag = 1f + 0.16f * Mathf.Sin(phi * 3f + i * 1.1f);
-                    Vector3 offset = (binrm * Mathf.Cos(phi) + Vector3.forward * Mathf.Sin(phi)) * (tubeRadius * rMul * crag);
-                    rings[i, j] = baseCenter + rot * (spine + offset);
-                }
-            }
-
-            for (int i = 0; i < arcSegs; i++)
-            {
-                for (int j = 0; j < ringSegs; j++)
-                {
-                    int jn = (j + 1) % ringSegs;
-                    Vector3 a = rings[i, j], b = rings[i + 1, j], c = rings[i + 1, jn], d = rings[i, jn];
-                    Vector3 n = Vector3.Cross(b - a, c - a).normalized;
-                    mb.AddQuad(a, b, c, d, n, col, col, col, col, Vector2.zero, Vector2.up, Vector2.one, Vector2.right, 0);
-                }
             }
         }
 

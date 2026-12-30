@@ -28,7 +28,29 @@ namespace EndlessCarDriving.Vehicle
         private float vignetteAmount;
         private OVRDisplay display;
 
+        private const float SeatGlideSpeed = 0.07f; // metres per second, for a new position from a slider or a stored place
+        private const float HeadGlideSpeed = 0.12f;
+        // From the eyes to where the head turns: looking to the side moves the eyes, but not this point
+        private static readonly Vector3 NeckFromEyes = new Vector3(0f, -0.075f, -0.08f);
+        private Vector2 seatNow;        // x forward, y up
+        private bool seatDriven;
+        private Vector3 recentreGoal;
+        private float longestReach;     // metres from the shoulder to a hand, as seen so far
+
         public float VignetteAmount => vignetteAmount;
+        public bool RightHandDrive => side != null && side.RightHandDrive;
+
+        /// <summary>Where the seat is right now, in metres from the standard position: x forward, y up.</summary>
+        public Vector2 SeatPosition => seatNow;
+
+        /// <summary>Moves the seat directly, until ReleaseSeat lets it settle on the setting again.</summary>
+        public void DriveSeat(Vector2 position)
+        {
+            seatDriven = true;
+            seatNow = position;
+        }
+
+        public void ReleaseSeat() => seatDriven = false;
 
         private void Awake()
         {
@@ -40,6 +62,8 @@ namespace EndlessCarDriving.Vehicle
             wheel = GetComponentInChildren<VRSteeringWheel>(true);
             seatBase = player.localPosition;
             side = gameObject.AddComponent<DriveSideSwitcher>();
+            seatNow = new Vector2(GameSettings.SeatForward.Value, GameSettings.SeatHeight.Value);
+            gameObject.AddComponent<SeatControl>();
             BuildVignette();
         }
 
@@ -76,19 +100,65 @@ namespace EndlessCarDriving.Vehicle
             forward.y = 0f;
             float yaw = forward.sqrMagnitude > 0.0001f ? Mathf.Atan2(forward.x, forward.z) * Mathf.Rad2Deg : 0f;
             recentreRot = Quaternion.Euler(0f, -yaw, 0f);
-            recentrePos = -(recentreRot * headPos);
+            recentrePos = recentreGoal = -(recentreRot * headPos);
             PlaceRig();
+        }
+
+        /// <summary>
+        /// Brings the head to the driver's place while the player may look anywhere, so the view keeps its direction.
+        /// It glides there, because a jump of the whole car is unpleasant in VR.
+        /// </summary>
+        public void FitHead()
+        {
+            if (eye == null) return;
+            Vector3 neck = player.InverseTransformPoint(eye.TransformPoint(NeckFromEyes));
+            recentreGoal = NeckFromEyes - recentreRot * neck;
+        }
+
+        /// <summary>
+        /// How far forward the seat suits the player's arms: a hand on the wheel should be at about three quarters of the longest
+        /// reach seen so far. Zero, the standard place, as long as the player has not stretched an arm yet.
+        /// </summary>
+        public float ForwardForArms()
+        {
+            if (longestReach < 0.5f || wheel == null) return 0f;
+            Vector3 shoulder = new Vector3(seatBase.x, seatBase.y - 0.23f, seatBase.z - 0.08f);
+            Vector3 rim = transform.InverseTransformPoint(wheel.transform.position);
+            if (side.RightHandDrive) rim.x = -rim.x;
+            return Mathf.Clamp(Vector3.Distance(shoulder, rim) - 0.75f * longestReach, -0.06f, 0.06f);
+        }
+
+        private void MeasureReach()
+        {
+            if (eye == null || trackingSpace == null) return;
+            Vector3 neck = trackingSpace.InverseTransformPoint(eye.TransformPoint(NeckFromEyes));
+            Vector3 right = trackingSpace.InverseTransformDirection(eye.right);
+            right.y = 0f;
+            right.Normalize();
+            Measure(OVRInput.Controller.LTouch, neck - right * 0.17f + Vector3.down * 0.15f);
+            Measure(OVRInput.Controller.RTouch, neck + right * 0.17f + Vector3.down * 0.15f);
+        }
+
+        private void Measure(OVRInput.Controller hand, Vector3 shoulder)
+        {
+            if (!OVRInput.GetControllerPositionTracked(hand)) return;
+            float reach = Vector3.Distance(shoulder, OVRInput.GetLocalControllerPosition(hand));
+            if (reach < 0.8f) longestReach = Mathf.Max(longestReach, reach); // longer is a controller out of the hand
         }
 
         // The headset's own recentre already moved the tracking origin
         private void ClearRecentre()
         {
             recentreRot = Quaternion.identity;
-            recentrePos = Vector3.zero;
+            recentrePos = recentreGoal = Vector3.zero;
         }
 
         private void LateUpdate()
         {
+            float dt = Time.unscaledDeltaTime;
+            if (!seatDriven) seatNow = Vector2.MoveTowards(seatNow, new Vector2(GameSettings.SeatForward.Value, GameSettings.SeatHeight.Value), SeatGlideSpeed * dt);
+            recentrePos = Vector3.MoveTowards(recentrePos, recentreGoal, HeadGlideSpeed * dt);
+            MeasureReach();
             PlaceRig();
             UpdateVignette();
         }
@@ -105,7 +175,7 @@ namespace EndlessCarDriving.Vehicle
                     level = Quaternion.Inverse(transform.rotation) * Quaternion.LookRotation(forward);
             }
 
-            Vector3 seat = seatBase + new Vector3(0f, GameSettings.SeatHeight.Value, GameSettings.SeatForward.Value);
+            Vector3 seat = seatBase + new Vector3(0f, seatNow.y, seatNow.x);
             if (side.RightHandDrive) seat.x = -seat.x;
             player.localPosition = seat + level * recentrePos;
             player.localRotation = level * recentreRot;

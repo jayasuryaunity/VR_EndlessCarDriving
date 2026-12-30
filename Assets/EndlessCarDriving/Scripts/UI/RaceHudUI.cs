@@ -1,5 +1,6 @@
 using EndlessCarDriving.Core;
 using EndlessCarDriving.Race;
+using EndlessCarDriving.Traffic;
 using EndlessCarDriving.Vehicle;
 using TMPro;
 using UnityEngine;
@@ -9,51 +10,48 @@ using Ui = EndlessCarDriving.UI.HorizonSettingsMenuUI;
 namespace EndlessCarDriving.UI
 {
     /// <summary>
-    /// Windshield Race HUD rendered inside the tinted CanopyBrow visor bar (displacing Endless NearMiss/Score/Dist):
-    /// shows Nitro bar on left, procedural 3D Live Track Horizon path with procedural mini colored Player &amp; Rival cars
-    /// and checkered finish flag in the center, and live Position, Gap to Finish, Rival, Leader delta, and Performance sparkline
-    /// on the right, plus the centered countdown/outcome text over the highway.
+    /// The race HUD in the glass along the top of the windshield. Left the nitro gauge (part of the windshield HUD),
+    /// in the middle the race line with YOU, the gap, the rival and the finish, on the right the standings and a
+    /// speed graph. Also the big countdown and result text.
     /// </summary>
     public sealed class RaceHudUI : MonoBehaviour
     {
         private const float TextInterval = 0.1f;
         private const float GraphInterval = 0.35f;
+        private const float PathStart = -258f, PathEnd = 218f, PathY = -7f;
+        private const float CarWidth = 66f, CarHeight = 21.7f;
+        private const float CarGap = 176f; // least distance between the two cars, so that the gap fits between them
+        private const float Condensed = 0.84f;
 
-        private static readonly Color Ice = new Color(0.92f, 0.98f, 1.00f, 1f);
-        private static readonly Color Header = new Color(0.76f, 0.94f, 1.00f, 0.92f);
-        private static readonly Color Muted = new Color(0.68f, 0.88f, 0.96f, 0.82f);
+        private static readonly Color Ice = new Color(0.95f, 0.98f, 1.00f, 1f);
+        private static readonly Color Soft = new Color(0.72f, 0.89f, 0.95f, 1f);
+        private static readonly Color Cyan = new Color(0.416f, 0.929f, 0.937f, 1f); // the colour of the speed HUD
         private static readonly Color Gold = new Color(1.00f, 0.80f, 0.30f, 1f);
+        private static readonly Color Amber = new Color(1.00f, 0.56f, 0.13f, 1f);
         private static readonly Color Good = new Color(0.32f, 1.00f, 0.58f, 1f);
-        private static readonly Color Bad = new Color(1.00f, 0.38f, 0.30f, 1f);
-        private static readonly Color PlayerFallback = new Color(0.24f, 0.82f, 1.00f, 1f);
+        private static readonly Color Bad = new Color(1.00f, 0.42f, 0.34f, 1f);
+        private static readonly int PaintId = Shader.PropertyToID("_Paint");
 
         private RaceDirector race;
         private EndlessGameManager gm;
         private VRCarController car;
-        private TMP_Text textStyle;
 
         private GameObject canopyRoot;
         private RectTransform countRoot;
         private TMP_Text count, countSub;
 
-        // Center Live Track HUD controls
-        private TMP_Text trackTitleText, deltaText, timerText, startLbl, finishLbl;
-        private ProceduralRaceTrackGraphic trackGraphic;
-        private Image flagImage;
-        private RectTransform playerCarRect, rivalCarRect;
-        private Image playerCarImg, rivalCarImg;
-
-        // Right Status + Sparkline controls
-        private TMP_Text posVal, gapVal, rivalVal, leaderVal, perfCaption;
-        private ProceduralPerfGraphGraphic perfGraph;
-
-        // Runtime-generated crisp sprites & textures cleaned up on destroy
-        private Texture2D playerCarTex, rivalCarTex, flagTex;
-        private Sprite playerCarSprite, rivalCarSprite, flagSprite;
-        private Color cachedPlayerColor, cachedRivalColor;
+        private TMP_FontAsset font;
+        private TMP_Text deltaText, timeText, infoText;
+        private TMP_Text gapText, youText, rivalText, finishText;
+        private TMP_Text placeVal, toFinishVal, rivalVal, leaderVal, graphCaption;
+        private RacePathGraphic path;
+        private ProceduralPerfGraphGraphic graph;
+        private RectTransform playerCar, rivalCar;
+        private Material playerPaint, rivalPaint;
+        private float closingKmh;
+        private float nextGraphAt;
 
         private float nextTextAt;
-        private float nextGraphAt;
         private int lastRunId = -1;
         private float shownPlayerProg = -1f;
         private float shownRivalProg = -1f;
@@ -80,73 +78,51 @@ namespace EndlessCarDriving.UI
 
         private void Build(TMP_Text style, RectTransform canopyBrow)
         {
-            textStyle = style;
             gm = EndlessGameManager.Instance;
             car = FindAnyObjectByType<VRCarController>();
 
             Transform parentBrow = canopyBrow != null ? (Transform)canopyBrow : transform;
             var canopyRect = Ui.NewRect("RaceCanopyContent", parentBrow, canopyBrow != null ? Vector2.zero : new Vector2(61f, 780f), new Vector2(1500f, 244f));
             canopyRoot = canopyRect.gameObject;
-            canopyRoot.AddComponent<Canvas>(); // Isolate dynamic car markers & graph rebuilds from main WindshieldHUD_Canvas
+            canopyRoot.AddComponent<Canvas>(); // keeps the moving cars from rebuilding the whole windshield HUD
             Transform p = canopyRoot.transform;
 
-            // --- Center Section: 3D LIVE TRACK HORIZON (-168 .. +218 inside 1500px CanopyBrow between div1=-177 and div2=+225) ---
-            trackTitleText = Txt("TrackTitle", p, new Vector2(18f, 54f), new Vector2(376f, 24f), "3D LIVE TRACK HORIZON", 19.5f, Header, TextAlignmentOptions.Left);
-            trackTitleText.characterSpacing = 2.0f;
+            font = Resources.Load<TMP_FontAsset>("RaceUI/Roboto-Medium SDF");
+            var bright = Resources.Load<Material>("RaceUI/Mat_RaceHudLine");
+            const TextAlignmentOptions left = TextAlignmentOptions.CaplineLeft, center = TextAlignmentOptions.Capline, right = TextAlignmentOptions.CaplineRight;
 
-            deltaText = Txt("DeltaInfo", p, new Vector2(-94f, 29f), new Vector2(148f, 22f), "\u25B2 READY TO LAUNCH", 13.5f, Good, TextAlignmentOptions.Left);
-            timerText = Txt("RaceTimer", p, new Vector2(-94f, 5f), new Vector2(148f, 32f), "00:00.00", 25.5f, Ice, TextAlignmentOptions.Left);
-            startLbl  = Txt("StartLabel", p, new Vector2(-108f, -42f), new Vector2(68f, 18f), "START", 13f, Ice, TextAlignmentOptions.Left);
+            // Middle: time gap, race time, race facts, and the straight race path
+            deltaText = Txt("Delta", p, PathStart, 57f, "", 17.5f, Good, left);
+            timeText = Txt("RaceTimer", p, 328f, 58f, "", 21f, Ice, right);
+            infoText = Txt("RaceInfo", p, PathStart, 31f, "", 14f, Soft, left);
 
-            // Procedural 3D winding road path spline from START (-56) to FINISH (+186), clear of both RaceTimer and START!
-            var trackRT = Ui.NewRect("ProceduralTrack", p, new Vector2(65f, -12f), new Vector2(242f, 74f));
-            trackGraphic = trackRT.gameObject.AddComponent<ProceduralRaceTrackGraphic>();
-            trackGraphic.raycastTarget = false;
-            trackGraphic.BuildRoadProfile(0f, 2000f);
+            var pathRect = Ui.NewRect("RacePath", p, new Vector2((PathStart + PathEnd) * 0.5f, PathY), new Vector2(PathEnd - PathStart, 40f));
+            path = pathRect.gameObject.AddComponent<RacePathGraphic>();
+            path.raycastTarget = false;
+            path.material = bright;
+            rivalCar = NewCar("RivalCar", p, out rivalPaint);
+            playerCar = NewCar("PlayerCar", p, out playerPaint);
+            gapText = Txt("GapOnPath", p, 0f, PathY, "", 17f, Amber, center);
+            youText = Txt("YouLabel", p, 0f, -31f, "", 14f, Cyan, center);
+            rivalText = Txt("RivalLabel", p, 0f, -31f, "", 14f, Ice, center);
+            finishText = Txt("FinishLabel", p, PathEnd + 7f, PathY, "", 15f, Ice, left);
 
-            Vector2 finLocal = trackGraphic.EvaluateLocalPoint(1f, out _);
-            Vector2 finInBrow = (Vector2)trackRT.localPosition + finLocal;
+            // Right: standings and speed graph
+            Txt("PosLbl", p, 366f, 58f, "POSITION:", 14f, Soft, left);
+            placeVal = Txt("PosVal", p, 366f, 39f, "", 22f, Gold, left);
+            Txt("ToFinishLbl", p, 366f, 18f, "GAP TO FINISH:", 14f, Soft, left);
+            toFinishVal = Txt("ToFinishVal", p, 366f, -1f, "", 21f, Ice, left);
+            Txt("RivalLbl", p, 366f, -20f, "RIVAL:", 14f, Soft, left);
+            rivalVal = Txt("RivalVal", p, 366f, -36f, "", 15.5f, Ice, left);
 
-            flagSprite = RaceHudProceduralSprites.CreateCheckeredFlagSprite(out flagTex);
-            var flagRT = Ui.NewRect("FinishFlag", p, finInBrow + new Vector2(12f, 4f), new Vector2(36f, 36f));
-            flagRT.localRotation = Quaternion.Euler(0f, 0f, -8f);
-            flagImage = flagRT.gameObject.AddComponent<Image>();
-            flagImage.sprite = flagSprite;
-            flagImage.preserveAspect = true;
-            flagImage.raycastTarget = false;
-
-            finishLbl = Txt("FinishLabel", p, finInBrow + new Vector2(-16f, 23f), new Vector2(88f, 20f), "FINISH", 13f, Ice, TextAlignmentOptions.Center);
-
-            // Procedural 3/4 isometric glossy miniature cars moving along the spline
-            Color initPlayer = gm != null ? gm.SelectedCarColor : PlayerFallback;
-            Color initRival = new Color(0.84f, 0.14f, 0.12f, 1f);
-            rivalCarSprite = RaceHudProceduralSprites.CreateMiniCarSprite(initRival, out rivalCarTex);
-            playerCarSprite = RaceHudProceduralSprites.CreateMiniCarSprite(initPlayer, out playerCarTex);
-            cachedPlayerColor = initPlayer;
-            cachedRivalColor = initRival;
-
-            rivalCarRect = CreateCarMarker("RivalMiniCar", p, rivalCarSprite, out rivalCarImg);
-            playerCarRect = CreateCarMarker("PlayerMiniCar", p, playerCarSprite, out playerCarImg);
-
-            // --- Right Section: Position, Gap to Finish, Rival + Leader & Live Performance Graph (+233 .. +510 inside div2=+225..555) ---
-            Txt("PosLbl", p, new Vector2(294f, 53f), new Vector2(122f, 18f), "POSITION:", 12.5f, Muted, TextAlignmentOptions.Left);
-            posVal = Txt("PosVal", p, new Vector2(294f, 32f), new Vector2(122f, 28f), "1ST / 2", 24f, Gold, TextAlignmentOptions.Left);
-
-            Txt("GapLbl", p, new Vector2(294f, 11f), new Vector2(122f, 18f), "GAP TO FINISH:", 12f, Muted, TextAlignmentOptions.Left);
-            gapVal = Txt("GapVal", p, new Vector2(294f, -9f), new Vector2(122f, 26f), "2.00 KM", 21.5f, Ice, TextAlignmentOptions.Left);
-
-            Txt("RivalLbl", p, new Vector2(294f, -27f), new Vector2(122f, 16f), "RIVAL:", 12f, Muted, TextAlignmentOptions.Left);
-            rivalVal = Txt("RivalVal", p, new Vector2(294f, -43f), new Vector2(122f, 20f), "RED LC500", 15.5f, Ice, TextAlignmentOptions.Left);
-
-            Txt("LeaderLbl", p, new Vector2(436f, 53f), new Vector2(148f, 18f), "LEADER:", 12.5f, Muted, TextAlignmentOptions.Left);
-            leaderVal = Txt("LeaderVal", p, new Vector2(436f, 32f), new Vector2(148f, 24f), "+0M [0.00s]", 18.5f, Good, TextAlignmentOptions.Left);
-
-            Txt("PerfLbl", p, new Vector2(436f, 11f), new Vector2(148f, 18f), "LIVE PERFORMANCE:", 11.5f, Muted, TextAlignmentOptions.Left);
-            var graphRT = Ui.NewRect("PerfGraph", p, new Vector2(434f, -15f), new Vector2(142f, 38f));
-            perfGraph = graphRT.gameObject.AddComponent<ProceduralPerfGraphGraphic>();
-            perfGraph.raycastTarget = false;
-            perfGraph.ResetSamples(0.08f);
-            perfCaption = Txt("PerfCaption", p, new Vector2(436f, -43f), new Vector2(152f, 18f), $"LIVE PERFORMANCE ({GameSettings.SpeedUnit})", 10.5f, Header, TextAlignmentOptions.Left);
+            Txt("LeaderLbl", p, 478f, 58f, "LEADER:", 14f, Soft, left);
+            leaderVal = Txt("LeaderVal", p, 478f, 39f, "", 19f, Good, left);
+            Txt("GraphLbl", p, 478f, 18f, "LIVE PERFORMANCE:", 14f, Soft, left);
+            graph = Ui.NewRect("PerfGraph", p, new Vector2(539f, -9f), new Vector2(122f, 36f)).gameObject.AddComponent<ProceduralPerfGraphGraphic>();
+            graph.raycastTarget = false;
+            graph.material = bright;
+            graph.ResetSamples();
+            graphCaption = Txt("GraphCaption", p, 600f, -36f, "", 13f, Soft, right);
 
             // --- Center Windshield Countdown / Finish Overlay ---
             countRoot = Ui.NewRect("Countdown", transform, new Vector2(-30f, 175f), Vector2.zero);
@@ -158,27 +134,36 @@ namespace EndlessCarDriving.UI
             countRoot.gameObject.SetActive(false);
         }
 
-        private static RectTransform CreateCarMarker(string objName, Transform parent, Sprite sprite, out Image img)
+        private static RectTransform NewCar(string objectName, Transform parent, out Material paint)
         {
-            var rt = Ui.NewRect(objName, parent, Vector2.zero, new Vector2(52f, 31f));
-            img = rt.gameObject.AddComponent<Image>();
-            img.sprite = sprite;
-            img.preserveAspect = true;
-            img.raycastTarget = false;
-            return rt;
+            var image = Ui.NewImage(objectName, parent, Vector2.zero, new Vector2(CarWidth, CarHeight), "RaceUI/car_base");
+            image.raycastTarget = false;
+            image.material = paint = new Material(Resources.Load<Material>("RaceUI/Mat_RaceHudCar"));
+            image.rectTransform.pivot = new Vector2(0.5f, 0.42f);
+            return image.rectTransform;
         }
 
-        private TMP_Text Txt(string objName, Transform parent, Vector2 pos, Vector2 size, string text, float fontSize, Color color, TextAlignmentOptions align) =>
-            Ui.StyledText(textStyle, objName, parent, pos, size, text, fontSize, color, align);
+        /// <summary>A narrow text whose capitals are centred on y, and which starts, ends or has its middle at x.</summary>
+        private TMP_Text Txt(string objectName, Transform parent, float x, float y, string text, float size, Color color, TextAlignmentOptions align)
+        {
+            var rect = Ui.NewRect(objectName, parent, new Vector2(x, y), new Vector2(200f, 40f));
+            rect.pivot = new Vector2(align == TextAlignmentOptions.CaplineRight ? 1f : align == TextAlignmentOptions.Capline ? 0.5f : 0f, 0.5f);
+            rect.localScale = new Vector3(Condensed, 1f, 1f);
+            var t = rect.gameObject.AddComponent<TextMeshProUGUI>();
+            t.font = font;
+            t.fontSize = size;
+            t.color = color;
+            t.alignment = align;
+            t.textWrappingMode = TextWrappingModes.NoWrap;
+            t.raycastTarget = false;
+            t.text = text;
+            return t;
+        }
 
         private void OnDestroy()
         {
-            if (playerCarSprite != null) Destroy(playerCarSprite);
-            if (rivalCarSprite != null) Destroy(rivalCarSprite);
-            if (flagSprite != null) Destroy(flagSprite);
-            if (playerCarTex != null) Destroy(playerCarTex);
-            if (rivalCarTex != null) Destroy(rivalCarTex);
-            if (flagTex != null) Destroy(flagTex);
+            if (playerPaint != null) Destroy(playerPaint);
+            if (rivalPaint != null) Destroy(rivalPaint);
         }
 
         private void Update()
@@ -201,158 +186,137 @@ namespace EndlessCarDriving.UI
                 return;
             }
 
-            // Detect new race launch & build road-matched track curve + car colors cleanly
-            if (gm.RunNumber != lastRunId)
+            if (gm.RunNumber != lastRunId) // a new race
             {
                 lastRunId = gm.RunNumber;
                 shownStep = -100;
                 nextTextAt = 0f;
-                nextGraphAt = 0f;
                 shownPlayerProg = 0f;
                 shownRivalProg = 0f;
-                float startZ = car != null ? car.StartPosition.z : 0f;
-                trackGraphic.BuildRoadProfile(startZ, race.LengthMetres);
-                PositionFinishMarkers();
-                perfGraph.ResetSamples(0.08f);
-                RefreshMiniCarSprites();
+                closingKmh = 0f;
+                nextGraphAt = 0f;
+                graph.ResetSamples();
             }
 
             UpdateBigText();
-            UpdateCarPositionsAlongCurve();
+            UpdateCars();
 
             if (Time.unscaledTime >= nextGraphAt)
             {
                 nextGraphAt = Time.unscaledTime + GraphInterval;
                 if (race.Phase == RacePhase.Racing && car != null)
-                {
-                    float speedNorm = Mathf.Clamp01(Mathf.Abs(car.CurrentSpeedKmh) / 290f);
-                    perfGraph.PushSample(speedNorm);
-                }
+                    graph.PushSample(Mathf.Clamp01(Mathf.Abs(car.CurrentSpeedKmh) / 290f));
             }
 
             if (Time.unscaledTime < nextTextAt) return;
             nextTextAt = Time.unscaledTime + TextInterval;
 
-            RefreshMiniCarSprites();
             UpdateReadouts();
         }
 
-        private void PositionFinishMarkers()
-        {
-            if (trackGraphic == null) return;
-            var trackRT = trackGraphic.rectTransform;
-            Vector2 finLocal = trackGraphic.EvaluateLocalPoint(1f, out _);
-            Vector2 finInBrow = (Vector2)trackRT.localPosition + finLocal;
-            if (flagImage != null) flagImage.rectTransform.anchoredPosition = finInBrow + new Vector2(12f, 4f);
-            if (finishLbl != null) finishLbl.rectTransform.anchoredPosition = finInBrow + new Vector2(-18f, 24f);
-        }
-
-        private void RefreshMiniCarSprites()
-        {
-            Color pCol = gm != null ? gm.SelectedCarColor : PlayerFallback;
-            Color rCol = race != null ? race.RivalColor : new Color(0.84f, 0.14f, 0.12f, 1f);
-
-            if (!ColorsClose(pCol, cachedPlayerColor))
-            {
-                cachedPlayerColor = pCol;
-                if (playerCarSprite != null) Destroy(playerCarSprite);
-                if (playerCarTex != null) Destroy(playerCarTex);
-                playerCarSprite = RaceHudProceduralSprites.CreateMiniCarSprite(pCol, out playerCarTex);
-                if (playerCarImg != null) playerCarImg.sprite = playerCarSprite;
-            }
-
-            if (!ColorsClose(rCol, cachedRivalColor))
-            {
-                cachedRivalColor = rCol;
-                if (rivalCarSprite != null) Destroy(rivalCarSprite);
-                if (rivalCarTex != null) Destroy(rivalCarTex);
-                rivalCarSprite = RaceHudProceduralSprites.CreateMiniCarSprite(rCol, out rivalCarTex);
-                if (rivalCarImg != null) rivalCarImg.sprite = rivalCarSprite;
-            }
-        }
-
-        private static bool ColorsClose(Color a, Color b) =>
-            Mathf.Abs(a.r - b.r) + Mathf.Abs(a.g - b.g) + Mathf.Abs(a.b - b.b) < 0.02f;
-
-        private void UpdateCarPositionsAlongCurve()
+        private void UpdateCars()
         {
             float len = Mathf.Max(1f, race.LengthMetres);
-            float pTarget = Mathf.Clamp01(race.PlayerMetres / len);
-            float rTarget = Mathf.Clamp01(race.RivalMetres / len);
-            float dt = Mathf.Max(Time.unscaledDeltaTime, 0.001f);
-            shownPlayerProg = shownPlayerProg < 0f ? pTarget : Mathf.Lerp(shownPlayerProg, pTarget, dt * 10f);
-            shownRivalProg = shownRivalProg < 0f ? rTarget : Mathf.Lerp(shownRivalProg, rTarget, dt * 10f);
+            float ease = Mathf.Clamp01(Mathf.Max(Time.unscaledDeltaTime, 0.001f) * 10f);
+            shownPlayerProg = Mathf.Lerp(shownPlayerProg, Mathf.Clamp01(race.PlayerMetres / len), ease);
+            shownRivalProg = Mathf.Lerp(shownRivalProg, Mathf.Clamp01(race.RivalMetres / len), ease);
 
-            PlaceCarOnSpline(rivalCarRect, shownRivalProg, -3f);
-            PlaceCarOnSpline(playerCarRect, shownPlayerProg, +3f);
-
-            // Slight dual-lane separation when neck-and-neck so both car silhouettes remain crisp and unmistakable
-            float diff = Mathf.Abs(shownPlayerProg - shownRivalProg);
-            if (diff < 0.08f)
+            // The cars move from the start to the finish mark. A real gap would be too small to see, so they are
+            // moved apart as soon as one of them leads.
+            float from = PathStart + CarWidth * 0.5f, to = PathEnd - CarWidth * 0.5f - 4f;
+            float player = Mathf.Lerp(from, to, shownPlayerProg), rival = Mathf.Lerp(from, to, shownRivalProg);
+            float lead = (shownPlayerProg - shownRivalProg) * len;
+            float apart = Mathf.SmoothStep(0f, 1f, Mathf.Abs(lead) / 8f), least = CarGap * apart;
+            if (Mathf.Abs(player - rival) < least)
             {
-                float blend = 1f - diff / 0.08f;
-                float leadSign = shownPlayerProg >= shownRivalProg ? 1f : -1f;
-                rivalCarRect.anchoredPosition += new Vector2(-4f * leadSign * blend, -6f * blend);
-                playerCarRect.anchoredPosition += new Vector2(6f * leadSign * blend, 7f * blend);
+                float middle = (player + rival) * 0.5f, half = 0.5f * least * Mathf.Sign(lead);
+                player = middle + half;
+                rival = middle - half;
             }
-            playerCarRect.SetAsLastSibling();
-        }
+            float shift = Mathf.Max(0f, from - Mathf.Min(player, rival));
+            shift -= Mathf.Max(0f, Mathf.Max(player, rival) + shift - to);
+            player += shift;
+            rival += shift;
 
-        private void PlaceCarOnSpline(RectTransform carRect, float progress01, float laneYOffset)
-        {
-            if (carRect == null || trackGraphic == null) return;
-            Vector2 pt = trackGraphic.EvaluateLocalPoint(progress01, out float slopeDeg);
-            Vector2 inBrow = (Vector2)trackGraphic.rectTransform.localPosition + pt;
-            carRect.anchoredPosition = inBrow + new Vector2(0f, 7f + laneYOffset * 0.4f);
-            carRect.localRotation = Quaternion.Euler(0f, 0f, Mathf.Clamp(slopeDeg * 0.65f, -24f, 24f));
+            playerCar.anchoredPosition = new Vector2(player, PathY);
+            rivalCar.anchoredPosition = new Vector2(rival, PathY + 6f * (1f - apart)); // side by side it is on the far lane
+            youText.rectTransform.anchoredPosition = new Vector2(player, youText.rectTransform.anchoredPosition.y);
+            rivalText.rectTransform.anchoredPosition = new Vector2(rival, rivalText.rectTransform.anchoredPosition.y);
+
+            float rear = Mathf.Min(player, rival), front = Mathf.Max(player, rival), edge = CarWidth * 0.5f + 3f;
+            float show = Mathf.InverseLerp(0.8f, 1f, apart), centre = (PathStart + PathEnd) * 0.5f;
+            gapText.rectTransform.anchoredPosition = new Vector2((rear + front) * 0.5f, PathY);
+            gapText.alpha = rivalText.alpha = show;
+            path.Set(rear - edge - centre, front + edge - centre, rear + edge + 2f - centre, front - edge - 2f - centre,
+                gapText.preferredWidth * 0.5f * Condensed, show, gapText.color);
         }
 
         private void UpdateReadouts()
         {
+            playerPaint.SetColor(PaintId, gm.SelectedCarColor);
+            rivalPaint.SetColor(PaintId, race.RivalColor);
+
+            bool racing = race.Phase == RacePhase.Racing, finished = race.Phase == RacePhase.Finished, waiting = race.Phase == RacePhase.Countdown;
+            float mySpeed = car != null ? Mathf.Abs(car.CurrentSpeedKmh) : 0f;
+            var rivalCarNow = HighwayTrafficDirector.Instance != null ? HighwayTrafficDirector.Instance.Rival : null;
+            float faster = racing && rivalCarNow != null ? mySpeed - rivalCarNow.CurrentSpeedKmh : 0f;
+            closingKmh = Mathf.Lerp(closingKmh, faster, 0.25f);
+
             float lead = race.LeadMetres;
-            float spdMs = car != null ? Mathf.Max(12f, Mathf.Abs(car.CurrentSpeedKmh) / 3.6f) : 25f;
-            float gapSecs = race.Phase == RacePhase.Finished ? (race.Outcome == RaceOutcome.Won ? race.FinishGapSeconds : -race.FinishGapSeconds) : (lead / spdMs);
-            bool ahead = race.Phase == RacePhase.Finished ? race.Outcome == RaceOutcome.Won : lead >= 0f;
+            bool first = finished ? race.Outcome == RaceOutcome.Won : lead >= 0f;
+            float seconds = finished ? race.FinishGapSeconds : Mathf.Abs(lead) / Mathf.Max(12f, mySpeed / 3.6f);
+            string sign = first ? "+" : "-";
+            string gap = $"{sign}{ShortOrLong(Mathf.Abs(lead), "0.0")}", gapSeconds = $"{sign}{seconds:0.00}s";
+            float left = Mathf.Max(0f, race.LengthMetres - race.PlayerMetres);
+            string toFinish = ShortOrLong(left, "0.00", " ");
+            string place = first ? "1ST" : "2ND";
+            Color gapColor = first ? Good : Amber;
 
-            timerText.text = RaceDirector.FormatTime(race.RaceTime);
+            int hundredths = Mathf.FloorToInt(race.RaceTime * 100f);
+            timeText.text = $"{hundredths / 6000:00}:{hundredths / 100 % 60:00}.{hundredths % 100:00}";
 
-            if (race.Phase == RacePhase.Countdown)
+            if (waiting)
             {
-                deltaText.text = $"\u25B2 {ModeCarouselUI.FormatDistance(race.LengthMetres / 1000f)} SPRINT";
-                deltaText.color = Header;
+                deltaText.text = "GET READY";
+                deltaText.color = Gold;
+                infoText.text = $"POSITION: {White("- / 2")}  \u2022  TO FINISH: {White(toFinish)} (100% REMAINING)";
             }
             else
             {
-                string sign = gapSecs >= 0f ? "+" : "-";
-                string status = ahead ? "BETTER" : "BEHIND";
-                deltaText.text = $"{(ahead ? "\u25B2" : "\u25BC")} {sign}{Mathf.Abs(gapSecs):0.00}s ({status})";
-                deltaText.color = ahead ? Good : Bad;
+                deltaText.text = $"{gapSeconds} ({(first ? "BETTER" : "BEHIND")})";
+                deltaText.color = first ? Good : Bad;
+                int faster10 = Mathf.RoundToInt(GameSettings.Speed(closingKmh));
+                string pace = finished ? "FINISHED" : $"{(faster10 < 0 ? "LOSING" : first ? "GAINING" : "CLOSING")} AT {(faster10 < 0 ? "-" : "+")}{Mathf.Abs(faster10)} {GameSettings.SpeedUnit}";
+                infoText.text = $"POSITION: {White(place + " / 2")}  \u2022  GAP: <color=#{ColorUtility.ToHtmlStringRGB(gapColor)}>{gap} ({gapSeconds})</color>  \u2022  {pace}  \u2022  "
+                    + $"TO FINISH: {White(toFinish)} ({Mathf.CeilToInt(left / Mathf.Max(1f, race.LengthMetres) * 100f)}% REMAINING)";
             }
 
-            posVal.text = ahead ? "1<size=65%>ST</size> / 2" : "2<size=65%>ND</size> / 2";
-            posVal.color = ahead ? Gold : Ice;
+            gapText.text = gap;
+            gapText.color = new Color(gapColor.r, gapColor.g, gapColor.b, gapText.alpha);
+            youText.text = waiting ? "| YOU" : $"| YOU ({place})";
+            rivalText.text = first ? "| RIVAL (2ND)" : "| LEADER (1ST)";
+            finishText.text = $"FINISH: {toFinish}";
 
-            gapVal.text = ShortOrLong(Mathf.Max(0f, race.LengthMetres - race.PlayerMetres));
-
-            Color rCol = race.RivalColor;
-            string rivalTag = rCol.g > 0.35f ? "GOLD LC500" : "RED LC500";
-            rivalVal.text = rivalTag;
-            rivalVal.color = Color.Lerp(rCol, Color.white, 0.55f);
-
-            string mSign = lead >= 0f ? "+" : "-";
-            string sSign = gapSecs >= 0f ? "+" : "-";
-            leaderVal.text = $"{mSign}{ShortDistance(Mathf.Abs(lead))} [{sSign}{Mathf.Abs(gapSecs):0.00}s]";
-            leaderVal.color = ahead ? Good : Bad;
-
-            perfCaption.text = $"LIVE PERFORMANCE ({GameSettings.SpeedUnit})";
+            placeVal.text = waiting ? "- / 2" : $"{place} / 2";
+            placeVal.color = first && !waiting ? Gold : Ice;
+            toFinishVal.text = toFinish;
+            rivalVal.text = race.RivalColor.g > 0.35f ? "GOLD LC500" : "RED LC500";
+            rivalVal.color = Color.Lerp(race.RivalColor, Color.white, 0.55f);
+            leaderVal.text = waiting ? "-" : $"{gap}<size=75%> [{gapSeconds}]</size>";
+            leaderVal.color = waiting ? Ice : first ? Good : Bad;
+            graphCaption.text = $"SPEED ({GameSettings.SpeedUnit})";
         }
+
+        private static string White(string text) => $"<color=#F2FAFF>{text}</color>";
 
         private static bool Miles => GameSettings.DistanceUnits.Value != 0;
 
-        private static string ShortDistance(float metres) => Miles ? $"{metres * 1.0936f:0}YD" : $"{metres:0}M";
-
-        private static string ShortOrLong(float metres) =>
-            metres < 1000f ? (Miles ? $"{metres * 1.0936f:0} YD" : $"{metres:0} M") : $"{GameSettings.Distance(metres / 1000f):0.00} {GameSettings.DistanceUnit}";
+        /// <summary>Metres or yards below one kilometre, else kilometres or miles.</summary>
+        private static string ShortOrLong(float metres, string longFormat, string space = "")
+        {
+            if (metres < 999.5f) return $"{(Miles ? metres * 1.0936f : metres):0}{space}{(Miles ? "YD" : "M")}";
+            return $"{GameSettings.Distance(metres / 1000f).ToString(longFormat)}{space}{GameSettings.DistanceUnit}";
+        }
 
         private void UpdateBigText()
         {

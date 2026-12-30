@@ -80,6 +80,8 @@ namespace EndlessCarDriving.Vehicle
             "E / Q   gear up / down     1-9 manual gear\n" +
             "Right mouse drag   look around\n" +
             "Z / X (hold)   look left / right     C  centre view\n" +
+            "B   hand on seat switches (standing car)\n" +
+            "I K  J L   seat up / down, forward / back\n" +
             "Esc   pause\n" +
             "H   hide / show this list";
 

@@ -40,24 +40,17 @@ namespace EndlessCarDriving.Environment
 
         public static float SampleHeight(float x, float worldZ) => Evaluate(x, worldZ).height;
 
-        public static Sample Evaluate(float x, float worldZ)
+        public static Sample Evaluate(float x, float worldZ) => Evaluate(x, worldZ, GridCell(math.abs(x)), 2.7f);
+
+        /// <param name="cell">Spacing of the grid being filled, in metres. Detail that grid cannot hold is left out.</param>
+        /// <param name="gullyMargin">Widens the cell for the gullies only, so that a mesh skyline does not turn into teeth.</param>
+        public static Sample Evaluate(float x, float worldZ, float cell, float gullyMargin = 1f)
         {
             float a = math.abs(x);
             bool left = x < 0f;
             float2 p = new float2(x, worldZ);
             float c = worldZ - math.floor(worldZ / CycleLength) * CycleLength;
 
-            // Shared relief, reused by every biome so their ridgelines run on through the joints
-            float2 warp = new float2(Noise(p / 610f + 3.7f), Noise(p / 610f + new float2(-19.3f, 41.1f)));
-            float2 q = p + warp * 130f;
-            float cell = GridCell(a);
-            float ridges = Ridged(q / 640f + 11.3f, 640f, cell);
-            float eroded = Eroded(q / 720f - 7.9f, 720f, cell);
-            float relief = math.saturate(ridges * 0.72f + eroded * 0.42f);
-            float massif = math.lerp(0.42f, 1f, math.smoothstep(-0.45f, 0.55f, Noise(p / 1750f + 5.1f)));
-            float peaks = relief * massif;
-            // Buttresses and gullies cut into the high ground
-            float crags = (Ridged(q / 230f - 31.7f, 230f, cell) - 0.3f) * math.smoothstep(0.12f, 0.42f, peaks);
             float rolling = Fbm01(p / 135f + 27.1f, 4);
             float edgeNoise = Fbm01(p / 95f - 61.7f, 3);
 
@@ -74,27 +67,26 @@ namespace EndlessCarDriving.Environment
 
             // Tunnel cutting: embankments climb to meet the portal instead of stepping up in one row
             float slot = c / 120f;
-            float tunnel = math.smoothstep(28.78f, 28.96f, slot) * (1f - math.smoothstep(32.04f, 32.22f, slot));
+            float tunnel = math.smoothstep(28.78f, 28.96f, slot) * (1f - math.smoothstep(32.04f, 32.22f, slot))
+                         * (1f - math.smoothstep(70f, 330f, a)); // higher up the mountain takes no notice of it
             float roadEdge = math.lerp(12.7f, 18.2f, tunnel);
             float shoulder = math.smoothstep(roadEdge, roadEdge + 6.5f, a);
 
             float land = shoulder * (0.4f + 0.7f * rolling + 16.5f * tunnel);
             float dunes = 0f;
             float terrace = 0f;
+            float massif = Massif(p);
 
             if (wForest > 0f)
             {
                 float bank = math.smoothstep(16f, 60f, a) * (1.2f + 5.5f * rolling);
                 float hills = math.smoothstep(55f, 250f, a) * (5f + 27f * rolling);
-                float range = math.smoothstep(280f, 1050f, a) * (18f + 300f * peaks + 70f * crags);
-                land += wForest * (bank + hills + range);
+                land += wForest * (bank + hills);
             }
             if (wMountain > 0f)
             {
-                float sideScale = left ? 1f : 0.86f;
                 float foothills = math.smoothstep(16f, 95f, a) * (5f + 17f * rolling);
-                float range = math.smoothstep(52f, 540f, a) * sideScale * (30f + 430f * peaks + 125f * crags);
-                land += wMountain * (foothills + range);
+                land += wMountain * foothills;
             }
             if (wDesert > 0f)
             {
@@ -103,6 +95,8 @@ namespace EndlessCarDriving.Environment
                 dunes = math.pow(math.max(crest, 1e-4f), 1.35f) * math.lerp(0.45f, 1f, edgeNoise);
 
                 // Stepped canyon plateaus: flat benches separated by cliffs
+                float2 q = p + new float2(Noise(p / 610f + 3.7f), Noise(p / 610f + new float2(-19.3f, 41.1f))) * 130f;
+                float relief = math.saturate(Ridged(q / 640f + 11.3f, 640f, cell) * 0.72f + Eroded(q / 720f - 7.9f, 720f, cell) * 0.42f);
                 float level = math.saturate(relief * 0.75f + rolling * 0.3f) * 5f;
                 float bench = math.floor(level);
                 terrace = (bench + math.smoothstep(0.52f, 0.92f, level - bench)) / 5f;
@@ -119,7 +113,7 @@ namespace EndlessCarDriving.Environment
                     // Rounded dry hills
                     float bank = math.smoothstep(16f, 60f, a) * (1.0f + 5f * rolling);
                     float hills = math.smoothstep(42f, 230f, a) * (6f + 38f * rolling);
-                    float range = math.smoothstep(260f, 950f, a) * (25f + 170f * peaks + 60f * rolling);
+                    float range = math.smoothstep(260f, 950f, a) * 60f * rolling;
                     land += wCoast * (bank + hills + range);
                 }
                 else
@@ -135,14 +129,10 @@ namespace EndlessCarDriving.Environment
             {
                 float bank = math.smoothstep(17f, 64f, a) * (1.0f + 7.5f * rolling);
                 float hills = math.smoothstep(55f, 240f, a) * (6f + 36f * rolling);
-                float range = math.smoothstep(280f, 1000f, a) * (20f + 260f * peaks + 60f * crags);
-                land += wRedwood * (bank + hills + range);
+                land += wRedwood * (bank + hills);
             }
 
-            // City ground plus the open bay; its mountains stand far behind downtown and across the water
             float cityNear = CityEdge(a, left);
-            float cityRange = (left ? math.smoothstep(430f, 1050f, a) : math.smoothstep(900f, 1550f, a)) * (22f + 330f * peaks + 90f * crags);
-            float city = cityNear + cityRange;
 
             // Coastline. Land is fully zero at the city joint near the road; the noise only ever delays it, so it cannot cross the joint.
             float far = math.smoothstep(300f, 720f, a);
@@ -151,7 +141,28 @@ namespace EndlessCarDriving.Environment
             float fall = 1f - math.smoothstep(math.lerp(LandEnd - 165f, LandEnd - 420f, far), math.lerp(LandEnd, CycleLength - 5f, far), c + shore);
             float landMask = rise * fall;
 
-            float h = math.lerp(city, math.lerp(RoadEdgeHeight, land, shoulder), landMask);
+            float h = math.lerp(cityNear, math.lerp(RoadEdgeHeight, land, shoulder), landMask);
+
+            // Mountains of every green biome come from one set of massifs, so the ranges run on through the joints
+            float dry = left ? 1f : (1f - wCoast) * (1f - wCoast); // the right side of the coast is open sea
+            var ranges = new RangeWeights
+            {
+                forest = landMask * dry * wForest,
+                mountain = landMask * dry * wMountain * (left ? 1f : 0.88f),
+                coast = left ? landMask * wCoast : 0f,
+                redwood = landMask * dry * wRedwood,
+                city = 1f - landMask
+            };
+            float gully = 0f, alpine = 0f, height0 = RangeHeight(p, ranges);
+            if (height0 > 0.01f)
+            {
+                // Rain runs straight down the slope, so the slope decides where the gullies go
+                const float Eps = 7f;
+                float2 slope = new float2(RangeHeight(p + new float2(Eps, 0f), ranges), RangeHeight(p + new float2(0f, Eps), ranges)) - height0;
+                alpine = math.smoothstep(4f, 70f, height0) * (1f - 0.8f * tunnel);
+                h += height0;
+                if (alpine > 0f) h += Erosion(p, slope / Eps, cell * gullyMargin, out gully) * alpine;
+            }
 
             // Outer rim slides under the sea so no terrain edge is ever exposed
             h = math.lerp(h, SeaBed, math.smoothstep(2150f, 2560f, a));
@@ -162,18 +173,113 @@ namespace EndlessCarDriving.Environment
             s.desert = math.smoothstep(DesertStart - DesertBlendHalfWidth, DesertStart + DesertBlendHalfWidth, c)
                      * (1f - math.smoothstep(CoastStart - DesertBlendHalfWidth, CoastStart + DesertBlendHalfWidth, c));
 
-            float alpineRock = math.saturate(math.smoothstep(70f, 210f, h) * 0.75f + ridges * 0.55f - 0.28f) * math.smoothstep(30f, 120f, a);
+            // Bare rock takes over with height; ribs lose their soil first, gullies keep it longest
+            float alpineRock = math.saturate(math.smoothstep(105f, 265f, h + gully * 38f) * 0.95f) * alpine;
             float desertRock = math.saturate(math.smoothstep(150f, 330f, a) * (0.35f + terrace) + dunes * 0.1f);
             alpineRock *= 1f - wCoast * (left ? 0.75f : 1f);
             s.rock = math.lerp(alpineRock, desertRock, s.desert);
             s.rock = math.max(s.rock, tunnel * math.smoothstep(18f, 26f, a) * 0.6f);
             s.gravel = 1f - math.smoothstep(13.5f, 26f, a);
-            s.snow = math.smoothstep(135f, 235f, h + (edgeNoise - 0.5f) * 70f) * (1f - s.desert) * (1f - wCoast);
+            s.snow = (1f - s.desert) * (1f - wCoast); // where snow may lie at all; the shader adds the snow line
             s.canopy = (1f - math.smoothstep(95f, 175f, h + (rolling - 0.5f) * 80f)) * math.smoothstep(45f, 130f, a)
                      * math.smoothstep(0f, 8f, h) * (1f - s.desert) * (1f - 0.6f * wCoast);
             // Gullies sit in shade, crests catch the sky
-            s.ao = math.lerp(1f, math.lerp(0.62f, 1.04f, math.saturate(ridges * 1.15f)), math.smoothstep(60f, 240f, a));
+            s.ao = 1f + alpine * (gully > 0f ? 0.10f : 0.46f) * gully;
             return s;
+        }
+
+        // ---------------------------------------------------------------- mountains
+
+        private struct RangeWeights
+        {
+            public float forest, mountain, coast, redwood, city;
+        }
+
+        private static float Massif(float2 p) => math.lerp(0.42f, 1f, math.smoothstep(-0.45f, 0.55f, Noise(p / 1750f + 5.1f)));
+
+        // The big shapes only: summits, saddles and long shoulders, in metres. All smaller relief is carved by Erosion.
+        private static float RangeHeight(float2 p, in RangeWeights w)
+        {
+            float a = math.abs(p.x);
+            float forest = w.forest * math.smoothstep(260f, 1150f, a);
+            float mountain = w.mountain * math.smoothstep(46f, 860f, a);
+            float coast = w.coast * math.smoothstep(240f, 1050f, a);
+            float redwood = w.redwood * math.smoothstep(260f, 1100f, a);
+            float city = w.city * (p.x < 0f ? math.smoothstep(430f, 1150f, a) : math.smoothstep(900f, 1650f, a));
+            if (forest + mountain + coast + redwood + city <= 0f) return 0f;
+
+            float2 warp = new float2(Noise(p / 610f + 3.7f), Noise(p / 610f + new float2(-19.3f, 41.1f)));
+            float peaks = Summits((p + warp * 150f) / 760f + 11.3f) * Massif(p);
+            return forest * (18f + 450f * peaks) + mountain * (34f + 720f * peaks) + coast * (24f + 210f * peaks)
+                 + redwood * (20f + 340f * peaks) + city * (22f + 430f * peaks);
+        }
+
+        // Ridged noise whose crests are rounded off, three octaves
+        private static float Summits(float2 p)
+        {
+            float sum = 0f, amp = 0.62f, carry = 1f, round = 0.17f;
+            for (int o = 0; o < 3; o++)
+            {
+                float n = Noise(p);
+                float r = math.saturate(1f - (math.sqrt(n * n + round * round) - round) * 1.55f);
+                r *= r;
+                sum += r * amp * carry;
+                carry = r;
+                amp *= 0.42f;
+                round *= 1.5f;
+                p = NextOctave(p);
+            }
+            return sum;
+        }
+
+        // Water erosion as branching gullies: every octave draws waves across the slope left by the octaves before it,
+        // so side gullies feed the larger ones. Returns metres; gully is -1 in the channels and +1 on the ribs.
+        private static float Erosion(float2 p, float2 slope, float cell, out float gully)
+        {
+            float height = 0f, tone = 0f, toneNorm = 0f, wavelength = 310f, amp = 33f;
+            for (int o = 0; o < 5; o++)
+            {
+                float fit = OctaveWeight(wavelength, cell);
+                if (fit <= 0f) break;
+                float steep = math.length(slope);
+                // Summits, saddles and valley floors shed no water and stay smooth
+                float weight = amp * fit * math.smoothstep(0.06f, 0.62f, steep);
+                float2 across = new float2(slope.y, -slope.x) / (steep + 0.05f);
+                float3 wave = GullyWaves(p / wavelength + o * 7.31f, across);
+                height += weight * wave.x;
+                slope += weight * wave.yz * (2f * math.PI / wavelength);
+                tone += weight * wave.x * (o + 1f);
+                toneNorm += amp * (o + 1f);
+                wavelength *= 0.5f;
+                amp *= 0.5f;
+            }
+            gully = toneNorm > 0f ? math.clamp(tone / toneNorm * 2.2f, -1f, 1f) : 0f;
+            return height;
+        }
+
+        // One wave train per jittered cell, blended by distance. x = height (-1..1), yz = derivative over the wave phase.
+        private static float3 GullyWaves(float2 p, float2 across)
+        {
+            float2 fl = math.floor(p);
+            int2 i = (int2)fl;
+            float2 f = p - fl;
+            float height = 0f, turn = 0f, norm = 1e-4f;
+            int4 cx = i.x + new int4(-1, 0, 1, 2);
+            float4 ox = new float4(-1f, 0f, 1f, 2f) - f.x;
+            for (int j = -1; j <= 2; j++)
+            {
+                uint4 h = (uint4)cx * 0x8da6b343u ^ (uint)(i.y + j) * 0xd8163841u;
+                h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15; h *= 0x27d4eb2du; h ^= h >> 14;
+                float4 dx = ox + 0.2f + (float4)(h & 0xffffu) * (0.6f / 65535f);
+                float4 dy = j - f.y + 0.2f + (float4)(h >> 16) * (0.6f / 65535f);
+                float4 w = math.max(0f, 1f - (dx * dx + dy * dy) / 1.45f);
+                w *= w * w;
+                math.sincos((dx * across.x + dy * across.y) * (2f * math.PI), out float4 sn, out float4 cs);
+                height += math.csum(cs * w);
+                turn += math.csum(sn * w); // dx falls as p rises, which flips the sign of the derivative
+                norm += math.csum(w);
+            }
+            return new float3(height, turn * across) / norm;
         }
 
         // City cross-section in metres from the road centre. The ground mesh, the props and the first and last biome
@@ -243,7 +349,7 @@ namespace EndlessCarDriving.Environment
 
         // Rough mesh spacing at this distance from the road. Detail finer than the mesh can hold is faded out, because
         // it would only show up as random spikes and flat facets on the skyline.
-        private static float GridCell(float a) => 7f + 0.024f * a;
+        private static float GridCell(float a) => 6f + 0.021f * a;
 
         private static float OctaveWeight(float wavelength, float cell) => math.smoothstep(1.6f * cell, 4.2f * cell, wavelength);
 
@@ -342,13 +448,20 @@ namespace EndlessCarDriving.Environment
                             float dhdz = (grid[g + stride].height - grid[g - stride].height) / (2f * zStep);
                             float3 n = math.normalize(new float3(-dhda * sign, 1f, -dhdz));
 
-                            // Soil and trees cannot hold on steep faces
-                            float steep = (1f - math.smoothstep(0.66f, 0.86f, n.y)) * math.smoothstep(35f, 110f, a) * (1f - s.desert);
+                            // Soil and trees cannot hold on steep faces. The distant cells are too large to judge that; there the shader does.
+                            float steep = distant ? 0f : (1f - math.smoothstep(0.60f, 0.80f, n.y)) * math.smoothstep(35f, 110f, a) * (1f - s.desert);
                             s.rock = math.max(s.rock, steep);
                             s.canopy *= 1f - steep * 0.8f;
 
                             float tuck = distant && a < 284f ? math.lerp(2.4f, 26f, math.smoothstep(13f, 200f, a)) : 0f;
                             float y = distant && a <= 13f ? s.height - 0.8f : s.height; // stay below the asphalt deck
+                            if (distant && a > 290f)
+                            {
+                                // A crest that runs between two rows of the coarse grid would come out as a saw blade
+                                float sides = grid[g - 1].height + grid[g + 1].height + grid[g - stride].height + grid[g + stride].height;
+                                float corners = grid[g - stride - 1].height + grid[g - stride + 1].height + grid[g + stride - 1].height + grid[g + stride + 1].height;
+                                y = math.lerp(y, (4f * s.height + 2f * sides + corners) / 16f, math.smoothstep(290f, 380f, a));
+                            }
                             Write(side * rows * vertsPerRow + iz * vertsPerRow + ix, new float3(sign * a, y, iz * zStep), n, s, tuck);
 
                             r.x = math.min(r.x, s.height);

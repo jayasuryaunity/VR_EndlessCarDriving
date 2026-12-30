@@ -5,9 +5,9 @@ using UnityEngine.Rendering.Universal;
 namespace EndlessCarDriving.Vehicle
 {
     /// <summary>
-    /// Creates and manages live VR-safe planar RenderTexture cameras for PlayerLexusCar's
-    /// Center Rearview Mirror (Object_295), Left Side Wing Mirror (Object_244),
-    /// and Right Side Wing Mirror (Object_338) so behind traffic is clearly visible in mirrors.
+    /// Live mirrors of PlayerLexusCar: center rearview mirror (Object_295), left (Object_244) and right (Object_338) wing mirror.
+    /// One wide camera looks back from the windshield and every mirror shows its own part of that picture, so the scene
+    /// behind the car is drawn once for all three.
     /// </summary>
     public class VehicleRearMirrorSystem : MonoBehaviour
     {
@@ -17,12 +17,9 @@ namespace EndlessCarDriving.Vehicle
         [SerializeField] private MeshRenderer rightMirrorRenderer;
 
         [Header("Mirror Render Settings")]
-        [SerializeField] private int centerWidth = 640;
-        [SerializeField] private int centerHeight = 208;
-        [SerializeField] private int sideWidth = 320;
-        [SerializeField] private int sideHeight = 240;
+        [SerializeField] private int viewWidth = 576;
+        [SerializeField] private int viewHeight = 256;
         [SerializeField] private float mirrorFarClip = 72f;
-        [SerializeField] private bool staggerSideMirrors = true;
         [SerializeField] private Shader mirrorShaderAsset;
 
         private static readonly int MirrorTexId = Shader.PropertyToID("_MirrorTex");
@@ -37,27 +34,39 @@ namespace EndlessCarDriving.Vehicle
         private static readonly int MirrorCrackAmountId = Shader.PropertyToID("_CrackAmount");
         private static readonly int MirrorDataTexId = Shader.PropertyToID("_MirrorDataTex");
         private static readonly int MirrorNormTexId = Shader.PropertyToID("_MirrorNormTex");
+        private static readonly int ViewRectId = Shader.PropertyToID("_ViewRect");
         private static readonly int VRMipBoostId = Shader.PropertyToID("_VRRenderMipBoost");
         private static readonly int VRMirrorPassId = Shader.PropertyToID("_VRIsMirrorPass");
 
+        // Where the shared camera sits in the car. This far forward, a car in the next lane enters the wing mirrors at the
+        // same place as it would with a camera on each mirror.
+        private static readonly Vector3 ViewPosition = new Vector3(0f, 1.36f, 0.9f);
+        private const float ViewPitch = 2f;
+        private const float ViewNearClip = 1.5f;     // skips the driver's hands and the steering wheel, but never cuts into a car alongside
+        private const float ViewHalfHeight = 0.42f;  // all view sizes are tangents, as seen from the shared camera
+
+        // What a mirror shows: from its edge on the car's left side to the one on its right, and up and down from the middle
+        private static readonly Vector3 CenterView = new Vector3(0.708f, -0.708f, 0.232f);
+        private static readonly Vector3 LeftView = new Vector3(0.93f, -0.18f, 0.416f);
+        private static readonly Vector3 RightView = new Vector3(0.18f, -0.93f, 0.416f);
+
+        // 18 views a second at 72 FPS, or 9 in ECO and in the menus
+        private const int FramesPerView = 4;
+        private const int FramesPerViewEco = 8;
+
         private bool mirrorPassGlobalsActive;
 
-        private Camera centerCam;
-        private Camera leftCam;
-        private Camera rightCam;
-        private RenderTexture centerRt;
-        private RenderTexture leftRt;
-        private RenderTexture rightRt;
+        private Camera viewCam;
+        private RenderTexture viewRt;
         private Material centerMat;
         private Material leftMat;
         private Material rightMat;
         private EndlessGameManager gm;
         private bool initialized;
-        private bool initialSnapRendered;
+        private int lastViewFrame = -1000;
 
-        public Camera CenterMirrorCamera => centerCam;
-        public Camera LeftMirrorCamera => leftCam;
-        public Camera RightMirrorCamera => rightCam;
+        /// <summary>The camera of all mirrors. It is only enabled on the frames it draws.</summary>
+        public Camera MirrorCamera => viewCam;
 
         private void Awake()
         {
@@ -91,7 +100,7 @@ namespace EndlessCarDriving.Vehicle
         private void HandleBeginCameraRendering(UnityEngine.Rendering.ScriptableRenderContext ctx, Camera cam)
         {
             if (cam == null) return;
-            if (cam == centerCam || cam == leftCam || cam == rightCam)
+            if (cam == viewCam)
             {
                 Shader.SetGlobalFloat(VRMipBoostId, 0.95f);
                 Shader.SetGlobalFloat(VRMirrorPassId, 1.0f);
@@ -144,8 +153,7 @@ namespace EndlessCarDriving.Vehicle
             ReleaseMirrorResources();
             (leftMirrorRenderer, rightMirrorRenderer) = (rightMirrorRenderer, leftMirrorRenderer);
             SetupAllMirrors();
-            initialSnapRendered = false;
-            initialSnapFramesRemaining = 2;
+            lastViewFrame = -1000;
             if (gm != null) HandleTimeOfDayChanged(gm.TimeOfDay);
         }
 
@@ -159,103 +167,34 @@ namespace EndlessCarDriving.Vehicle
                 return;
             }
 
-            // Cull Layer 5 (UI), Layer 2 (Ignore Raycast), Layer 6 (PlayerCar), and Layer 9 (EnvMainOnly ahead/clutter)
-            int cullingMask = ~((1 << 5) | (1 << 2) | (1 << 6) | (1 << 9));
-
-            if (centerMirrorRenderer != null)
-            {
-                SetupSingleMirror(
-                    "MirrorCam_Center",
-                    centerMirrorRenderer,
-                    mirrorShader,
-                    new Vector3(0.0f, 1.44f, -2.92f),
-                    Quaternion.Euler(2.4f, 180f, 0f),
-                    34f,
-                    centerWidth,
-                    centerHeight,
-                    cullingMask,
-                    new Color(0.92f, 0.97f, 1.0f, 1.0f),
-                    1.12f,
-                    out centerCam,
-                    out centerRt,
-                    out centerMat);
-            }
-
-            if (leftMirrorRenderer != null)
-            {
-                SetupSingleMirror(
-                    "MirrorCam_Left",
-                    leftMirrorRenderer,
-                    mirrorShader,
-                    new Vector3(-1.32f, 1.18f, 0.16f),
-                    Quaternion.Euler(1.8f, 188.5f, 0f),
-                    44f,
-                    sideWidth,
-                    sideHeight,
-                    cullingMask,
-                    new Color(0.88f, 0.95f, 1.0f, 1.0f),
-                    1.08f,
-                    out leftCam,
-                    out leftRt,
-                    out leftMat);
-            }
-
-            if (rightMirrorRenderer != null)
-            {
-                SetupSingleMirror(
-                    "MirrorCam_Right",
-                    rightMirrorRenderer,
-                    mirrorShader,
-                    new Vector3(1.32f, 1.18f, 0.16f),
-                    Quaternion.Euler(1.8f, 171.5f, 0f),
-                    44f,
-                    sideWidth,
-                    sideHeight,
-                    cullingMask,
-                    new Color(0.88f, 0.95f, 1.0f, 1.0f),
-                    1.08f,
-                    out rightCam,
-                    out rightRt,
-                    out rightMat);
-            }
-
+            CreateViewCamera();
+            centerMat = SetupMirror("Center", centerMirrorRenderer, mirrorShader, CenterView, new Color(0.92f, 0.97f, 1.0f, 1.0f), 1.12f);
+            leftMat = SetupMirror("Left", leftMirrorRenderer, mirrorShader, LeftView, new Color(0.88f, 0.95f, 1.0f, 1.0f), 1.08f);
+            rightMat = SetupMirror("Right", rightMirrorRenderer, mirrorShader, RightView, new Color(0.88f, 0.95f, 1.0f, 1.0f), 1.08f);
             initialized = true;
         }
 
-        private void SetupSingleMirror(
-            string camName,
-            MeshRenderer mr,
-            Shader mirrorShader,
-            Vector3 localPosCarSpace,
-            Quaternion localRotCarSpace,
-            float fov,
-            int width,
-            int height,
-            int cullingMask,
-            Color tint,
-            float brightness,
-            out Camera cam,
-            out RenderTexture rt,
-            out Material mat)
+        private void CreateViewCamera()
         {
-            var camGo = new GameObject(camName);
+            var camGo = new GameObject("MirrorCam_Shared");
             camGo.transform.SetParent(transform, false);
-            camGo.transform.localPosition = localPosCarSpace;
-            camGo.transform.localRotation = localRotCarSpace;
+            camGo.transform.localPosition = ViewPosition;
+            camGo.transform.localRotation = Quaternion.Euler(ViewPitch, 180f, 0f);
 
-            cam = camGo.AddComponent<Camera>();
-            cam.cameraType = CameraType.Game;
-            cam.stereoTargetEye = StereoTargetEyeMask.None;
-            cam.fieldOfView = fov;
-            cam.nearClipPlane = 0.25f;
-            cam.farClipPlane = mirrorFarClip;
-            cam.cullingMask = cullingMask;
-            cam.allowHDR = false;
-            cam.allowMSAA = true;
-            cam.depth = -5f;
-            cam.enabled = true;
+            viewCam = camGo.AddComponent<Camera>();
+            viewCam.cameraType = CameraType.Game;
+            viewCam.stereoTargetEye = StereoTargetEyeMask.None;
+            viewCam.fieldOfView = 2f * Mathf.Atan(ViewHalfHeight) * Mathf.Rad2Deg;
+            viewCam.nearClipPlane = ViewNearClip;
+            viewCam.farClipPlane = mirrorFarClip + ViewPosition.z;
+            // Not in mirrors: layer 5 (UI), 2 (Ignore Raycast), 6 (player car) and 9 (things only the driver sees)
+            viewCam.cullingMask = ~((1 << 5) | (1 << 2) | (1 << 6) | (1 << 9));
+            viewCam.allowHDR = false;
+            viewCam.allowMSAA = true;
+            viewCam.depth = -5f;
+            viewCam.enabled = false;
 
-            var uac = cam.GetComponent<UniversalAdditionalCameraData>();
+            var uac = viewCam.GetComponent<UniversalAdditionalCameraData>();
             if (uac == null) uac = camGo.AddComponent<UniversalAdditionalCameraData>();
             uac.renderShadows = false;
             uac.renderPostProcessing = false;
@@ -263,83 +202,52 @@ namespace EndlessCarDriving.Vehicle
             uac.antialiasing = AntialiasingMode.None;
 
             // 16-bit depth is ~30 cm coarse at the far end of the mirror view, which made road markings and trims flicker
-            rt = new RenderTexture(width, height, 24, RenderTextureFormat.Default);
-            rt.name = $"RT_{camName}";
-            rt.filterMode = FilterMode.Bilinear;
-            rt.wrapMode = TextureWrapMode.Clamp;
-            rt.anisoLevel = 4;
-            rt.antiAliasing = Application.platform == RuntimePlatform.Android ? 2 : 4; // 2x tile-memory MSAA on Quest at 1.5x keeps 72 FPS locked while clearing edge shimmer
-            rt.Create();
-            cam.targetTexture = rt;
+            viewRt = new RenderTexture(viewWidth, viewHeight, 24, RenderTextureFormat.Default)
+            {
+                name = "RT_MirrorCam_Shared",
+                filterMode = FilterMode.Bilinear,
+                wrapMode = TextureWrapMode.Clamp,
+                anisoLevel = 4,
+                antiAliasing = Application.platform == RuntimePlatform.Android ? 2 : 4
+            };
+            viewRt.Create();
+            viewCam.targetTexture = viewRt;
+        }
 
-            mat = new Material(mirrorShader);
-            mat.name = $"RuntimeMat_{camName}";
-            mat.SetTexture(MirrorTexId, rt);
+        private Material SetupMirror(string side, MeshRenderer mr, Shader mirrorShader, Vector3 view, Color tint, float brightness)
+        {
+            if (mr == null) return null;
+            var mat = new Material(mirrorShader) { name = "RuntimeMat_MirrorCam_" + side };
+            mat.SetTexture(MirrorTexId, viewRt);
             mat.SetColor(MirrorTintId, tint);
             mat.SetFloat(BrightnessId, brightness);
+            // The camera looks back, so the car's left side is on the right of its picture
             mat.SetFloat(FlipXId, 1f);
             mat.SetFloat(FlipYId, 0f);
+            float halfWidth = ViewHalfHeight * viewWidth / viewHeight;
+            mat.SetVector(ViewRectId, new Vector4(
+                0.5f + 0.5f * view.y / halfWidth, 0.5f - 0.5f * view.z / ViewHalfHeight,
+                0.5f * (view.x - view.y) / halfWidth, view.z / ViewHalfHeight));
 
             BindNormalizedMirrorAxes(mr, mat);
             mr.sharedMaterial = mat;
+            return mat;
         }
-
-        private int initialSnapFramesRemaining = 2;
 
         private void Update()
         {
             if (!initialized) return;
 
-            // Stagger initial snap 1 mirror per frame across first 3 frames to avoid startup GPU spike.
-            bool isPlaying = gm != null && gm.CurrentState == GameState.Playing;
-            if (!initialSnapRendered)
-            {
-                SetMirrorCamerasEnabled(initialSnapFramesRemaining == 2, initialSnapFramesRemaining == 1, initialSnapFramesRemaining == 0);
-                if (initialSnapFramesRemaining > 0)
-                    initialSnapFramesRemaining--;
-                else
-                    initialSnapRendered = true;
-                return;
-            }
-
-            if (!isPlaying)
-            {
-                // Refresh Menu / GameOver mirrors gently every few frames so rear traffic stays live without idle GPU cost
-                int mod = Time.frameCount & 7;
-                SetMirrorCamerasEnabled(mod == 0, mod == 2, mod == 4);
-                return;
-            }
-
-            if (!staggerSideMirrors)
-            {
-                SetMirrorCamerasEnabled(true, true, true);
-                return;
-            }
-
-            // Render at most 1 mirror on even frames only (50% of frames spend 0 ms on mirrors; 18 Hz Center / 9 Hz Sides at 72 FPS in FULL, half in ECO)
-            if ((Time.frameCount & 1) != 0)
-            {
-                SetMirrorCamerasEnabled(false, false, false);
-                return;
-            }
-            bool full = GameSettings.Mirrors.Value == 1;
-            int slot = (Time.frameCount >> 1) % (full ? 4 : 8);
-            SetMirrorCamerasEnabled(slot == 0 || (full && slot == 2), slot == 1, slot == 3);
+            bool full = gm != null && gm.CurrentState == GameState.Playing && GameSettings.Mirrors.Value == 1;
+            int wait = Time.frameCount - lastViewFrame;
+            // Nobody looks at a mirror (head turned away): nothing to draw. The first look back brings a new view at once.
+            bool seen = IsSeen(centerMirrorRenderer) || IsSeen(leftMirrorRenderer) || IsSeen(rightMirrorRenderer) || wait >= 1000;
+            bool draw = seen && wait >= (full ? FramesPerView : FramesPerViewEco);
+            if (draw) lastViewFrame = Time.frameCount;
+            if (viewCam.enabled != draw) viewCam.enabled = draw;
         }
 
-        private void SetMirrorCamerasEnabled(bool centerOn, bool leftOn, bool rightOn)
-        {
-            if (centerCam != null && centerCam.enabled != centerOn) centerCam.enabled = centerOn;
-            if (leftCam != null && leftCam.enabled != leftOn) leftCam.enabled = leftOn;
-            if (rightCam != null && rightCam.enabled != rightOn) rightCam.enabled = rightOn;
-        }
-
-        public void RenderAllMirrorsOnce()
-        {
-            if (centerCam != null) centerCam.Render();
-            if (leftCam != null) leftCam.Render();
-            if (rightCam != null) rightCam.Render();
-        }
+        private static bool IsSeen(Renderer r) => r != null && r.isVisible;
 
         private void BindNormalizedMirrorAxes(MeshRenderer mr, Material mat)
         {
@@ -456,15 +364,11 @@ namespace EndlessCarDriving.Vehicle
 
         private void ReleaseMirrorResources()
         {
-            void Clean(ref Camera c, ref RenderTexture r, ref Material m)
-            {
-                if (c != null) { c.targetTexture = null; Destroy(c.gameObject); c = null; }
-                if (r != null) { r.Release(); Destroy(r); r = null; }
-                if (m != null) { Destroy(m); m = null; }
-            }
-            Clean(ref centerCam, ref centerRt, ref centerMat);
-            Clean(ref leftCam, ref leftRt, ref leftMat);
-            Clean(ref rightCam, ref rightRt, ref rightMat);
+            if (viewCam != null) { viewCam.targetTexture = null; Destroy(viewCam.gameObject); viewCam = null; }
+            if (viewRt != null) { viewRt.Release(); Destroy(viewRt); viewRt = null; }
+            foreach (Material m in new[] { centerMat, leftMat, rightMat })
+                if (m != null) Destroy(m);
+            centerMat = leftMat = rightMat = null;
             initialized = false;
         }
     }

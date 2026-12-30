@@ -82,12 +82,12 @@ Shader "UI/HUDCanopyBrowHDR"
                                * smoothstep(0.0, 0.06, uv.x) * smoothstep(1.0, 0.94, uv.x);
 
                 // Exact Concept 1 gull-wing visor silhouette (widens shelf cleanly in Race Mode while keeping Endless Mode identical)
-                float ramp = smoothstep(lerp(0.63, 0.74, _RaceMode), lerp(0.81, 0.89, _RaceMode), ax);
+                float ramp = smoothstep(lerp(0.63, 0.84, _RaceMode), lerp(0.81, 0.95, _RaceMode), ax);
                 float yBot = lerp(0.24, 0.65, ramp);
                 float yTop = 0.79;
 
                 // Soft feathered outer wing dissolve across the horizontal shelf tips
-                float wingFade = smoothstep(lerp(0.96, 0.985, _RaceMode), lerp(0.75, 0.85, _RaceMode), ax);
+                float wingFade = smoothstep(lerp(0.96, 0.985, _RaceMode), lerp(0.75, 0.88, _RaceMode), ax);
 
                 // Translucent frosted glass interior (soft feathered bottom edge, zero hard boxy edge!)
                 float insideTop = smoothstep(yTop + 0.035, yTop - 0.015, uv.y);
@@ -102,8 +102,8 @@ Shader "UI/HUDCanopyBrowHDR"
 
                 // BOTTOM: ZERO bright highlight line! Instead soft diffused upward inner tint + mild downward scatter feather glow ("kizha highlight illama mild glow feather + scatter")
                 float distBelow = max(0.0, yBot - uv.y);
-                float inRamp = smoothstep(lerp(0.61, 0.72, _RaceMode), lerp(0.67, 0.78, _RaceMode), ax)
-                             * smoothstep(lerp(0.83, 0.91, _RaceMode), lerp(0.77, 0.85, _RaceMode), ax);
+                float inRamp = smoothstep(lerp(0.61, 0.82, _RaceMode), lerp(0.67, 0.88, _RaceMode), ax)
+                             * smoothstep(lerp(0.83, 0.97, _RaceMode), lerp(0.77, 0.91, _RaceMode), ax);
                 float perpBelow = distBelow / sqrt(1.0 + inRamp * 0.35);
                 float bottomFadeMask = smoothstep(lerp(0.92, 0.97, _RaceMode), lerp(0.68, 0.80, _RaceMode), ax);
 
@@ -112,21 +112,21 @@ Shader "UI/HUDCanopyBrowHDR"
                 float belowScatterGlow = exp(-pow(perpBelow / 0.085, 2.0)) * (1.0 - insideBot * 0.65) * bottomFadeMask * 0.16;
                 float belowWideMist = exp(-pow(perpBelow / 0.165, 2.0)) * smoothstep(yBot + 0.02, yBot - 0.02, uv.y) * bottomFadeMask * 0.075;
 
-                // Razor-crisp delicate etched glass dividers (Endless: Nitro | NearMiss | Score; Race: Nitro | LiveTrack | Stats)
+                // Razor-crisp delicate etched glass dividers (Endless: Nitro | NearMiss | Score; none in Race)
                 float divFadeY = smoothstep(yBot + 0.06, yBot + 0.18, uv.y) * smoothstep(yTop - 0.05, yTop - 0.16, uv.y);
-                float div1X = lerp(0.481, 0.382, _RaceMode);
-                float div2X = lerp(0.665, 0.650, _RaceMode);
+                float div1X = 0.481;
+                float div2X = 0.665;
                 float div1 = exp(-pow((uv.x - div1X) * 720.0, 2.0)) * divFadeY;
                 float div2 = exp(-pow((uv.x - div2X) * 720.0, 2.0)) * divFadeY;
-                float dividers = (div1 + div2) * 0.38 * glassFill;
+                float dividers = (div1 + div2) * 0.38 * glassFill * (1.0 - _RaceMode);
 
                 float boostMult = _GlowIntensity * (1.0 + 0.25 * _BoostActive);
                 float3 topRgb = _BorderColor.rgb * boostMult;
                 float3 scatterRgb = lerp(_GlassColor.rgb * 1.45, _BorderColor.rgb * 0.85, 0.55);
-                float glassRgbBoost = lerp(1.0, 0.58, _RaceMode);
+                float glassRgbBoost = lerp(1.0, 0.55, _RaceMode);
                 float3 glassRgb = _GlassColor.rgb * glassRgbBoost * (0.95 + 0.20 * smoothstep(yBot, yTop, uv.y));
 
-                float glassAlphaBase = lerp(_GlassColor.a, saturate(_GlassColor.a * 1.45 + 0.16), _RaceMode);
+                float glassAlphaBase = lerp(_GlassColor.a, saturate(_GlassColor.a * 1.45), _RaceMode);
                 float glassA = glassFill * glassAlphaBase;
                 float topA = saturate(topHighlight + topBloomHalo);
                 float scatterA = saturate(innerBottomFeather + belowScatterGlow + belowWideMist);

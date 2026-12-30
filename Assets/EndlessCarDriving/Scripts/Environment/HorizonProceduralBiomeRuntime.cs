@@ -125,7 +125,7 @@ namespace EndlessCarDriving.Environment
 
         [Header("Mountain & Desert Instanced Props")]
         [SerializeField] private Mesh[] boulderMeshes;      // 4 Subdiv-2 boulders
-        [SerializeField] private Mesh[] mesaMeshes;         // 4 32-sided fluted mesas
+        [SerializeField] private Mesh[] mesaMeshes;         // 4 buttes, about 1 wide and 2.2 high
         [SerializeField] private Mesh sandstoneArchMesh;
         [SerializeField] private Mesh[] saguaroMeshes;      // 2 fluted saguaro variants
         [SerializeField] private Mesh agaveMesh;
@@ -142,6 +142,8 @@ namespace EndlessCarDriving.Environment
 
         private NativeArray<float> terrainColumns;
         private Material biomeBlendMaterial;
+        private Material mountainGroundMaterial; // the terrain materials are shared with the boulders, which have no relief map
+        private Material desertGroundMaterial;
         private HorizonFarTerrain farTerrain;
 
         private sealed class ChunkPoolState
@@ -283,6 +285,8 @@ namespace EndlessCarDriving.Environment
             if (downloadedTunnelMaterials != null) foreach (var m in downloadedTunnelMaterials) EnableInstancing(m);
 
             biomeBlendMaterial = CreateBiomeBlendMaterial();
+            mountainGroundMaterial = CreateGroundMaterial(mountainTerrainMaterial);
+            desertGroundMaterial = CreateGroundMaterial(desertTerrainMaterial);
             terrainColumns = BuildTerrainColumns();
             int[] terrainTriangles = HorizonTerrainStrip.BuildTriangles(terrainColumns.Length, GridZ, distant: false);
 
@@ -315,11 +319,9 @@ namespace EndlessCarDriving.Environment
             if (poolStates != null)
                 foreach (ChunkPoolState st in poolStates) st.terrain.Dispose();
             if (terrainColumns.IsCreated) terrainColumns.Dispose();
-            if (biomeBlendMaterial != null)
-            {
-                if (Application.isPlaying) Destroy(biomeBlendMaterial);
-                else DestroyImmediate(biomeBlendMaterial);
-            }
+            DestroyRuntime(biomeBlendMaterial);
+            DestroyRuntime(mountainGroundMaterial);
+            DestroyRuntime(desertGroundMaterial);
         }
 
         /// <summary>Uploads finished terrain jobs and keeps the distant ranges around the player. Pass wait to finish everything now.</summary>
@@ -335,11 +337,26 @@ namespace EndlessCarDriving.Environment
             if (farTerrain != null) farTerrain.Refresh(playerZ, wait);
         }
 
+        private static void DestroyRuntime(Material m)
+        {
+            if (m == null) return;
+            if (Application.isPlaying) Destroy(m);
+            else DestroyImmediate(m);
+        }
+
+        private static Material CreateGroundMaterial(Material source)
+        {
+            var m = new Material(source) { name = source.name + " (Ground)", hideFlags = HideFlags.DontSave };
+            m.SetFloat(HorizonTerrainRelief.UseReliefId, 1f);
+            return m;
+        }
+
         // The alpine material plus the desert textures, used only where the two biomes meet
         private Material CreateBiomeBlendMaterial()
         {
             var m = new Material(mountainTerrainMaterial) { name = "Mat_Env_BiomeBlend (Runtime)", hideFlags = HideFlags.DontSave };
             m.EnableKeyword("_BIOME_BLEND");
+            m.SetFloat(HorizonTerrainRelief.UseReliefId, 1f);
             m.SetTexture("_DesertFlatAlbedo", desertTerrainMaterial.GetTexture("_PrimaryAlbedo"));
             m.SetTexture("_DesertSteepAlbedo", desertTerrainMaterial.GetTexture("_SteepAlbedo"));
             m.SetFloat("_DesertFlatScale", desertTerrainMaterial.GetFloat("_FlatScale"));
@@ -417,7 +434,7 @@ namespace EndlessCarDriving.Environment
                 {
                     bool touchesDesertJoint = isDes != (GetBiomeForSlot(worldSlot - 1) == BiomeKind.Desert)
                                            || isDes != (GetBiomeForSlot(worldSlot + 1) == BiomeKind.Desert);
-                    biomeTerrainRenderers[poolIdx].sharedMaterial = touchesDesertJoint ? biomeBlendMaterial : isDes ? desertTerrainMaterial : mountainTerrainMaterial;
+                    biomeTerrainRenderers[poolIdx].sharedMaterial = touchesDesertJoint ? biomeBlendMaterial : isDes ? desertGroundMaterial : mountainGroundMaterial;
                     biomeTerrainRenderers[poolIdx].enabled = false; // shown again by UpdateTerrain once the new mesh is in
                     st.terrain.Schedule(worldSlot * chunkLengthMeters);
                 }
@@ -518,14 +535,13 @@ namespace EndlessCarDriving.Environment
             Shader.SetGlobalVector(EnvTunnelBoundsId, hasTunnel ? new Vector4(tunMinZ, tunMaxZ, 10f, 1f) : Vector4.zero);
 
             // 1. City buildings. Full detail only for the row facing the road in the nearest slots; everything else uses
-            //    the light version. Slots ahead draw on layer 9, which the rear mirrors skip.
+            //    the light version. Layer 9 is what the rear mirrors skip.
             if (buildingMaterial != null)
             {
                 for (int a = 0; a < 8; a++)
                 {
                     Mesh near = PickMesh(buildingArchetypes, a), distant = PickMesh(buildingDistantArchetypes, a) ?? near;
-                    batchBuffer.Clear();
-                    batchAheadBuffer.Clear();
+                    ClearBatches();
                     for (int p = 0; p < poolStates.Length; p++)
                     {
                         var ps = poolStates[p];
@@ -533,11 +549,10 @@ namespace EndlessCarDriving.Environment
                         bool ahead = ps.assignedWorldSlot > currentAnchorSlot;
                         AddVisible(ahead ? batchAheadBuffer : batchBuffer, ps.buildingMatrices[a], near, !ahead);
                     }
-                    RenderBatch(near, buildingMaterial, 0, batchBuffer, 0);
+                    RenderRoadside(near, buildingMaterial, 0);
                     RenderBatch(near, buildingMaterial, 0, batchAheadBuffer, EnvMainOnlyLayer);
 
-                    batchBuffer.Clear();
-                    batchAheadBuffer.Clear();
+                    ClearBatches();
                     for (int p = 0; p < poolStates.Length; p++)
                     {
                         var ps = poolStates[p];
@@ -547,7 +562,7 @@ namespace EndlessCarDriving.Environment
                         AddVisible(target, ps.backBuildingMatrices[a], distant, !ahead);
                         if (ps.assignedWorldSlot > maxHero) AddVisible(target, ps.buildingMatrices[a], distant, !ahead);
                     }
-                    RenderBatch(distant, buildingMaterial, 0, batchBuffer, 0);
+                    RenderRoadside(distant, buildingMaterial, 0);
                     RenderBatch(distant, buildingMaterial, 0, batchAheadBuffer, EnvMainOnlyLayer);
                 }
             }
@@ -566,8 +581,7 @@ namespace EndlessCarDriving.Environment
                 for (int t = 0; t < tCount; t++)
                 {
                     if (tree1Meshes[t] == null) continue;
-                    batchBuffer.Clear();
-                    batchAheadBuffer.Clear();
+                    ClearBatches();
                     for (int p = 0; p < poolStates.Length; p++)
                     {
                         var ps = poolStates[p];
@@ -577,8 +591,8 @@ namespace EndlessCarDriving.Environment
                         else if (ps.assignedWorldSlot > currentAnchorSlot && ps.assignedWorldSlot <= maxNear)
                             AddVisible(batchAheadBuffer, ps.tree1Matrices[t], tree1Meshes[t], false);
                     }
-                    RenderBatch(tree1Meshes[t], tree1Materials[0], 0, batchBuffer, 0);
-                    RenderBatch(tree1Meshes[t], tree1Materials[1], 1, batchBuffer, 0);
+                    RenderRoadside(tree1Meshes[t], tree1Materials[0], 0);
+                    RenderRoadside(tree1Meshes[t], tree1Materials[1], 1);
                     RenderBatch(tree1Meshes[t], tree1Materials[0], 0, batchAheadBuffer, EnvMainOnlyLayer);
                     RenderBatch(tree1Meshes[t], tree1Materials[1], 1, batchAheadBuffer, EnvMainOnlyLayer);
                 }
@@ -586,7 +600,7 @@ namespace EndlessCarDriving.Environment
 
             if (tree4Mesh != null && tree4Materials != null && tree4Materials.Length >= 2)
             {
-                batchBuffer.Clear();
+                ClearBatches();
                 for (int p = 0; p < poolStates.Length; p++)
                 {
                     var ps = poolStates[p];
@@ -599,8 +613,7 @@ namespace EndlessCarDriving.Environment
 
             if (cityDeciduousTreeMesh != null && cityDeciduousTreeMaterials != null && cityDeciduousTreeMaterials.Length >= 2)
             {
-                batchBuffer.Clear();
-                batchAheadBuffer.Clear();
+                ClearBatches();
                 for (int p = 0; p < poolStates.Length; p++)
                 {
                     var ps = poolStates[p];
@@ -609,8 +622,8 @@ namespace EndlessCarDriving.Environment
                     else if (ps.assignedWorldSlot > currentAnchorSlot && ps.assignedWorldSlot <= maxHero)
                         AddVisible(batchAheadBuffer, ps.cityTreeMatrices, cityDeciduousTreeMesh, false);
                 }
-                RenderBatch(cityDeciduousTreeMesh, cityDeciduousTreeMaterials[0], 0, batchBuffer, 0);
-                RenderBatch(cityDeciduousTreeMesh, cityDeciduousTreeMaterials[1], 1, batchBuffer, 0);
+                RenderRoadside(cityDeciduousTreeMesh, cityDeciduousTreeMaterials[0], 0);
+                RenderRoadside(cityDeciduousTreeMesh, cityDeciduousTreeMaterials[1], 1);
                 RenderBatch(cityDeciduousTreeMesh, cityDeciduousTreeMaterials[0], 0, batchAheadBuffer, EnvMainOnlyLayer);
                 RenderBatch(cityDeciduousTreeMesh, cityDeciduousTreeMaterials[1], 1, batchAheadBuffer, EnvMainOnlyLayer);
             }
@@ -622,8 +635,7 @@ namespace EndlessCarDriving.Environment
                 for (int f = 0; f < fCount; f++)
                 {
                     if (firTreeMeshes[f] == null) continue;
-                    batchBuffer.Clear();
-                    batchAheadBuffer.Clear();
+                    ClearBatches();
                     for (int p = 0; p < poolStates.Length; p++)
                     {
                         var ps = poolStates[p];
@@ -633,8 +645,8 @@ namespace EndlessCarDriving.Environment
                         else if (ps.assignedWorldSlot > currentAnchorSlot && ps.assignedWorldSlot <= maxHero)
                             AddVisible(batchAheadBuffer, ps.firMatrices[f], firTreeMeshes[f], false);
                     }
-                    RenderBatch(firTreeMeshes[f], firTreeMaterials[0], 0, batchBuffer, 0);
-                    RenderBatch(firTreeMeshes[f], firTreeMaterials[1], 1, batchBuffer, 0);
+                    RenderRoadside(firTreeMeshes[f], firTreeMaterials[0], 0);
+                    RenderRoadside(firTreeMeshes[f], firTreeMaterials[1], 1);
                     RenderBatch(firTreeMeshes[f], firTreeMaterials[0], 0, batchAheadBuffer, EnvMainOnlyLayer);
                     RenderBatch(firTreeMeshes[f], firTreeMaterials[1], 1, batchAheadBuffer, EnvMainOnlyLayer);
                 }
@@ -646,7 +658,7 @@ namespace EndlessCarDriving.Environment
                 for (int b = 0; b < bCount; b++)
                 {
                     if (bushMeshes[b] == null) continue;
-                    batchBuffer.Clear();
+                    ClearBatches();
                     for (int p = 0; p < poolStates.Length; p++)
                     {
                         var ps = poolStates[p];
@@ -665,7 +677,7 @@ namespace EndlessCarDriving.Environment
                 for (int b = 0; b < bCount; b++)
                 {
                     if (boulderMeshes[b] == null) continue;
-                    batchBuffer.Clear();
+                    ClearBatches();
                     for (int p = 0; p < poolStates.Length; p++)
                     {
                         var ps = poolStates[p];
@@ -685,7 +697,7 @@ namespace EndlessCarDriving.Environment
                     for (int b = 0; b < bCount; b++)
                     {
                         if (boulderMeshes[b] == null) continue;
-                        batchBuffer.Clear();
+                        ClearBatches();
                         for (int p = 0; p < poolStates.Length; p++)
                         {
                             var ps = poolStates[p];
@@ -696,40 +708,8 @@ namespace EndlessCarDriving.Environment
                     }
                 }
 
-                if (mesaMeshes != null)
-                {
-                    int mCount = Mathf.Min(4, mesaMeshes.Length);
-                    for (int m = 0; m < mCount; m++)
-                    {
-                        if (mesaMeshes[m] == null) continue;
-                        batchBuffer.Clear();
-                        batchAheadBuffer.Clear();
-                        for (int p = 0; p < poolStates.Length; p++)
-                        {
-                            var ps = poolStates[p];
-                            if (ps.biome != BiomeKind.Desert) continue;
-                            if (ps.assignedWorldSlot <= currentAnchorSlot) AddVisible(batchBuffer, ps.mesaMatrices[m], mesaMeshes[m], true);
-                            else AddVisible(batchAheadBuffer, ps.mesaMatrices[m], mesaMeshes[m], false);
-                        }
-                        RenderBatch(mesaMeshes[m], desertTerrainMaterial, 0, batchBuffer, 0);
-                        RenderBatch(mesaMeshes[m], desertTerrainMaterial, 0, batchAheadBuffer, EnvMainOnlyLayer);
-                    }
-                }
-
-                if (sandstoneArchMesh != null)
-                {
-                    batchBuffer.Clear();
-                    batchAheadBuffer.Clear();
-                    for (int p = 0; p < poolStates.Length; p++)
-                    {
-                        var ps = poolStates[p];
-                        if (ps.biome != BiomeKind.Desert) continue;
-                        if (ps.assignedWorldSlot <= currentAnchorSlot) AddVisible(batchBuffer, ps.archMatrices, sandstoneArchMesh, true);
-                        else AddVisible(batchAheadBuffer, ps.archMatrices, sandstoneArchMesh, false);
-                    }
-                    RenderBatch(sandstoneArchMesh, desertTerrainMaterial, 0, batchBuffer, 0);
-                    RenderBatch(sandstoneArchMesh, desertTerrainMaterial, 0, batchAheadBuffer, EnvMainOnlyLayer);
-                }
+                for (int m = 0; mesaMeshes != null && m < Mathf.Min(4, mesaMeshes.Length); m++) RenderDesertRocks(mesaMeshes[m], m);
+                RenderDesertRocks(sandstoneArchMesh, -1);
             }
 
             if (desertFloraMaterial != null)
@@ -740,7 +720,7 @@ namespace EndlessCarDriving.Environment
                     for (int s = 0; s < sCount; s++)
                     {
                         if (saguaroMeshes[s] == null) continue;
-                        batchBuffer.Clear();
+                        ClearBatches();
                         for (int p = 0; p < poolStates.Length; p++)
                         {
                             var ps = poolStates[p];
@@ -753,7 +733,7 @@ namespace EndlessCarDriving.Environment
 
                 if (agaveMesh != null)
                 {
-                    batchBuffer.Clear();
+                    ClearBatches();
                     for (int p = 0; p < poolStates.Length; p++)
                     {
                         var ps = poolStates[p];
@@ -774,8 +754,7 @@ namespace EndlessCarDriving.Environment
                 // Palms change to their light version one by one, by distance
                 bool palm = k == (int)ScenicKind.Palm || k == (int)ScenicKind.PalmLeaning, palmFar = k == (int)ScenicKind.PalmFar || k == (int)ScenicKind.PalmLeaningFar;
                 int source = !palmFar ? k : k == (int)ScenicKind.PalmFar ? (int)ScenicKind.Palm : (int)ScenicKind.PalmLeaning;
-                batchBuffer.Clear();
-                batchAheadBuffer.Clear();
+                ClearBatches();
                 for (int p = 0; p < poolStates.Length; p++)
                 {
                     var ps = poolStates[p];
@@ -786,12 +765,12 @@ namespace EndlessCarDriving.Environment
                     for (int i = 0; i < list.Count; i++)
                     {
                         bool close = mainView.active ? Mathf.Abs(list[i].m23 - mainView.origin.z) < PalmDetailDistance : !ahead;
-                        if (close == palm && IsVisible(list[i], prop.mesh, !ahead)) target.Add(list[i]);
+                        if (close == palm) AddVisible(target, list[i], prop.mesh, !ahead);
                     }
                 }
                 for (int sm = 0; sm < Mathf.Min(prop.mesh.subMeshCount, prop.materials.Length); sm++)
                 {
-                    RenderBatch(prop.mesh, prop.materials[sm], sm, batchBuffer, 0);
+                    RenderRoadside(prop.mesh, prop.materials[sm], sm);
                     RenderBatch(prop.mesh, prop.materials[sm], sm, batchAheadBuffer, EnvMainOnlyLayer);
                 }
             }
@@ -824,8 +803,7 @@ namespace EndlessCarDriving.Environment
             if (tunnelFanMesh != null && tunnelFanMaterial != null)
             {
                 Mesh far = tunnelFanDistantMesh != null ? tunnelFanDistantMesh : tunnelFanMesh;
-                batchBuffer.Clear();
-                batchAheadBuffer.Clear();
+                ClearBatches();
                 for (int p = 0; p < poolStates.Length; p++)
                 {
                     var ps = poolStates[p];
@@ -834,7 +812,7 @@ namespace EndlessCarDriving.Environment
                     for (int i = 0; i < Mathf.Min(banks, ps.tunnelFanMatrices.Count); i++)
                     {
                         Matrix4x4 m = ps.tunnelFanMatrices[i];
-                        if (!IsVisible(m, tunnelFanMesh, false)) continue;
+                        if (!IsVisible(m, tunnelFanMesh)) continue;
                         bool close = !mainView.active || m.m23 - mainView.origin.z < 55f;
                         (close ? batchBuffer : batchAheadBuffer).Add(m);
                     }
@@ -867,10 +845,10 @@ namespace EndlessCarDriving.Environment
         private const float HeadTurnMargin = 7f; // degrees: the head moves on between this test and the frame reaching the display
         private const float EyeOffsetMargin = 0.1f;
 
-        private readonly CullView[] mirrorViews = new CullView[3];
+        private readonly List<Matrix4x4> mirrorBuffer = new List<Matrix4x4>(256);
+        private CullView mirrorView;
         private readonly Dictionary<Mesh, Vector4> meshSpheres = new Dictionary<Mesh, Vector4>();
         private CullView mainView;
-        private bool anyMirror;
         private bool cullProps = true;
         private Camera mainCamera;
         private Vehicle.VehicleRearMirrorSystem mirrors;
@@ -905,13 +883,8 @@ namespace EndlessCarDriving.Environment
             }
             bool allowStereo = mainCamera != null && Time.renderedFrameCount > stereoInitRenderedFrame;
             mainView = MakeView(mainCamera, HeadTurnMargin, 100000f, allowStereo);
-            anyMirror = false;
-            for (int i = 0; i < mirrorViews.Length; i++)
-            {
-                Camera c = mirrors == null ? null : i == 0 ? mirrors.CenterMirrorCamera : i == 1 ? mirrors.LeftMirrorCamera : mirrors.RightMirrorCamera;
-                mirrorViews[i] = c != null && c.enabled ? MakeView(c, 2f, c.farClipPlane, false) : default;
-                anyMirror |= mirrorViews[i].active;
-            }
+            Camera mirror = mirrors != null ? mirrors.MirrorCamera : null;
+            mirrorView = mirror != null && mirror.enabled ? MakeView(mirror, 2f, mirror.farClipPlane, false) : default;
         }
 
         private static CullView MakeView(Camera c, float marginDegrees, float range, bool allowStereo = true)
@@ -942,34 +915,60 @@ namespace EndlessCarDriving.Environment
             };
         }
 
-        private bool IsVisible(in Matrix4x4 m, Mesh mesh, bool inMirrors)
+        /// <summary>True when the driver can see the object.</summary>
+        private bool IsVisible(in Matrix4x4 m, Mesh mesh)
         {
             if (!cullProps || !mainView.active) return true;
+            Vector4 s = WorldSphere(m, mesh);
+            if (mainView.Contains(s, s.w)) return true;
+#if UNITY_EDITOR
+            for (int i = 0; i < sceneViews.Count; i++)
+                if (sceneViews[i].Contains(s, s.w)) return true;
+#endif
+            return false;
+        }
+
+        private Vector4 WorldSphere(in Matrix4x4 m, Mesh mesh)
+        {
             if (!meshSpheres.TryGetValue(mesh, out Vector4 s))
             {
                 Bounds bounds = mesh.bounds;
                 s = new Vector4(bounds.center.x, bounds.center.y, bounds.center.z, bounds.extents.magnitude);
                 meshSpheres[mesh] = s;
             }
-            Vector3 centre = m.MultiplyPoint3x4(s);
+            Vector4 centre = m.MultiplyPoint3x4(s);
             float sx = m.m00 * m.m00 + m.m10 * m.m10 + m.m20 * m.m20, sy = m.m01 * m.m01 + m.m11 * m.m11 + m.m21 * m.m21, sz = m.m02 * m.m02 + m.m12 * m.m12 + m.m22 * m.m22;
-            float radius = s.w * Mathf.Sqrt(Mathf.Max(sx, Mathf.Max(sy, sz))) + EyeOffsetMargin;
-            if (mainView.Contains(centre, radius)) return true;
-#if UNITY_EDITOR
-            for (int i = 0; i < sceneViews.Count; i++)
-                if (sceneViews[i].Contains(centre, radius)) return true;
-#endif
-            if (!inMirrors || !anyMirror) return false;
-            for (int i = 0; i < mirrorViews.Length; i++)
-                if (mirrorViews[i].active && mirrorViews[i].Contains(centre, radius)) return true;
-            return false;
+            centre.w = s.w * Mathf.Sqrt(Mathf.Max(sx, Mathf.Max(sy, sz))) + EyeOffsetMargin;
+            return centre;
+        }
+
+        // Objects the mirrors show go into mirrorBuffer, whether the driver sees them directly or not
+        private void AddVisible(List<Matrix4x4> target, in Matrix4x4 m, Mesh mesh, bool inMirrors)
+        {
+            if (IsVisible(m, mesh)) target.Add(m);
+            if (!inMirrors || !mirrorView.active) return;
+            Vector4 s = WorldSphere(m, mesh);
+            if (mirrorView.Contains(s, s.w)) mirrorBuffer.Add(m);
         }
 
         private void AddVisible(List<Matrix4x4> target, List<Matrix4x4> source, Mesh mesh, bool inMirrors)
         {
             if (mesh == null) return;
-            for (int i = 0; i < source.Count; i++)
-                if (IsVisible(source[i], mesh, inMirrors)) target.Add(source[i]);
+            for (int i = 0; i < source.Count; i++) AddVisible(target, source[i], mesh, inMirrors);
+        }
+
+        private void ClearBatches()
+        {
+            batchBuffer.Clear();
+            batchAheadBuffer.Clear();
+            mirrorBuffer.Clear();
+        }
+
+        /// <summary>Draws the collected objects near the car: once for the driver, and those in the mirrors only in the mirrors.</summary>
+        private void RenderRoadside(Mesh mesh, Material mat, int submeshIndex)
+        {
+            RenderBatch(mesh, mat, submeshIndex, batchBuffer, EnvMainOnlyLayer);
+            if (mirrorBuffer.Count > 0) RenderBatch(mesh, mat, submeshIndex, mirrorBuffer, 0, mirrors.MirrorCamera);
         }
 
         private static Mesh PickMesh(Mesh[] meshes, int index) => meshes != null && index < meshes.Length ? meshes[index] : null;
@@ -977,8 +976,7 @@ namespace EndlessCarDriving.Environment
         private void RenderLandmarkPool(Mesh mesh, Material mat, int submeshIndex, System.Func<ChunkPoolState, List<Matrix4x4>> selector, int minMirrorSlot, int maxMirrorSlot, int maxMainSlot)
         {
             if (mesh == null || mat == null) return;
-            batchBuffer.Clear();
-            batchAheadBuffer.Clear();
+            ClearBatches();
             for (int p = 0; p < poolStates.Length; p++)
             {
                 var ps = poolStates[p];
@@ -989,18 +987,46 @@ namespace EndlessCarDriving.Environment
                 else if (ps.assignedWorldSlot > maxMirrorSlot && ps.assignedWorldSlot <= maxMainSlot)
                     AddVisible(batchAheadBuffer, list, mesh, false);
             }
-            RenderBatch(mesh, mat, submeshIndex, batchBuffer, 0);
+            RenderRoadside(mesh, mat, submeshIndex);
             RenderBatch(mesh, mat, submeshIndex, batchAheadBuffer, EnvMainOnlyLayer);
         }
 
-        private static void RenderBatch(Mesh mesh, Material mat, int submeshIndex, List<Matrix4x4> matrices, int layer = 0)
+        // Last slot ahead of the car that still gets the full rock, and the last one that gets the lighter one.
+        // Counted in slots, so a rock changes once as the car drives up and never flips back and forth with the head.
+        private static readonly int[] RockLodSlots = { 2, 4 };
+
+        /// <summary>Buttes of one variant, or the arches for variant -1, each slot with the submesh that suits its distance.</summary>
+        private void RenderDesertRocks(Mesh mesh, int variant)
+        {
+            if (mesh == null) return;
+            int lodCount = Mathf.Min(RockLodSlots.Length + 1, mesh.subMeshCount);
+            for (int lod = 0; lod < lodCount; lod++)
+            {
+                ClearBatches();
+                for (int p = 0; p < poolStates.Length; p++)
+                {
+                    var ps = poolStates[p];
+                    if (ps.biome != BiomeKind.Desert) continue;
+                    int ahead = ps.assignedWorldSlot - currentAnchorSlot;
+                    int wanted = ahead < -1 || ahead > RockLodSlots[0] ? (ahead > RockLodSlots[1] ? 2 : 1) : 0;
+                    if (Mathf.Min(wanted, lodCount - 1) != lod) continue;
+                    var list = variant < 0 ? ps.archMatrices : ps.mesaMatrices[variant];
+                    AddVisible(ahead <= 0 ? batchBuffer : batchAheadBuffer, list, mesh, ahead <= 0);
+                }
+                RenderRoadside(mesh, desertTerrainMaterial, lod);
+                RenderBatch(mesh, desertTerrainMaterial, lod, batchAheadBuffer, EnvMainOnlyLayer);
+            }
+        }
+
+        private static void RenderBatch(Mesh mesh, Material mat, int submeshIndex, List<Matrix4x4> matrices, int layer, Camera onlyIn = null)
         {
             if (mesh == null || mat == null || matrices.Count == 0) return;
             var rp = new RenderParams(mat)
             {
                 shadowCastingMode = ShadowCastingMode.Off,
                 receiveShadows = false,
-                layer = layer
+                layer = layer,
+                camera = onlyIn
             };
             Graphics.RenderMeshInstanced(rp, mesh, submeshIndex, matrices);
         }
@@ -1305,8 +1331,16 @@ namespace EndlessCarDriving.Environment
                 float width = Mathf.Lerp(22f, 38f, (float)rng.NextDouble());
                 float height = Mathf.Lerp(20f, 38f, (float)rng.NextDouble()) * zEnv;
 
+                // Stand it on the lowest sand around its foot, so the rubble slope shows but never floats
+                float footY = float.MaxValue;
+                for (int k = 0; k < 8; k++)
+                {
+                    float angle = k * Mathf.PI * 0.25f, reach = width * 1.25f;
+                    footY = Mathf.Min(footY, HorizonTerrainField.SampleHeight(x + Mathf.Cos(angle) * reach, slotStartZ + localZ + Mathf.Sin(angle) * reach));
+                }
+
                 st.mesaMatrices[variant].Add(Matrix4x4.TRS(
-                    new Vector3(x, -2.0f, slotStartZ + localZ),
+                    new Vector3(x, Mathf.Max(-2f, footY - 2f), slotStartZ + localZ),
                     Quaternion.Euler(0f, (float)rng.NextDouble() * 360f, 0f),
                     new Vector3(width, height, width * Mathf.Lerp(0.82f, 1.18f, (float)rng.NextDouble()))));
             }

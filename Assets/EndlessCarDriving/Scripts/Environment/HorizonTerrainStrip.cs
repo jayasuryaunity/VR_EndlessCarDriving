@@ -144,5 +144,54 @@ namespace EndlessCarDriving.Environment
             }
             return tris;
         }
+
+        /// <summary>
+        /// Lighter version of the same strip that shares its vertices: every second row and, from fullColumns outward,
+        /// every second column. The first and last row keep all their points, so it joins a full neighbour without gaps.
+        /// </summary>
+        public static int[] BuildCoarseTriangles(int columnCount, int rows, bool distant, int fullColumns)
+        {
+            int w = VertsPerRow(columnCount, distant);
+            var tris = new System.Collections.Generic.List<int>();
+            for (int side = 0; side < 2; side++)
+            {
+                int start = side * rows * w;
+                void Add(int a, int b, int c)
+                {
+                    tris.Add(a);
+                    tris.Add(side == 0 ? c : b);
+                    tris.Add(side == 0 ? b : c);
+                }
+                for (int z0 = 0; z0 < rows - 1; z0 += 2)
+                {
+                    int z1 = math.min(z0 + 2, rows - 1);
+                    for (int x0 = 0, x1; x0 < w - 1; x0 = x1)
+                    {
+                        x1 = math.min(x0 + (x0 < fullColumns ? 1 : 2), w - 1);
+                        int near0 = start + z0 * w + x0, near1 = start + z0 * w + x1;
+                        int far0 = start + z1 * w + x0, far1 = start + z1 * w + x1;
+                        bool split = x1 - x0 == 2;
+                        if (split && z0 == 0)
+                        {
+                            Add(near0, far0, near0 + 1);
+                            Add(near0 + 1, far0, far1);
+                            Add(near0 + 1, far1, near1);
+                        }
+                        else if (split && z1 == rows - 1)
+                        {
+                            Add(near0, far0, far0 + 1);
+                            Add(near0, far0 + 1, near1);
+                            Add(near1, far0 + 1, far1);
+                        }
+                        else
+                        {
+                            Add(near0, far0, far1);
+                            Add(near0, far1, near1);
+                        }
+                    }
+                }
+            }
+            return tris.ToArray();
+        }
     }
 }

@@ -12,6 +12,7 @@ Shader "EndlessCarDriving/URP_VehicleMirror"
         _OffsetV ("Local V Offset", Float) = 0.5
         _FlipX ("Flip Mirror X", Float) = 0.0
         _FlipY ("Flip Mirror Y", Float) = 0.0
+        _ViewRect ("Part Of The Mirror Texture (offset, size)", Vector) = (0, 0, 1, 1)
         _CrackAmount ("Crash Mirror Crack", Range(0.0, 1.0)) = 0.0
         [NoScaleOffset] _MirrorDataTex ("Mirror Shatter Data", 2D) = "black" {}
         [NoScaleOffset] _MirrorNormTex ("Mirror Shatter Normal", 2D) = "bump" {}
@@ -72,6 +73,7 @@ Shader "EndlessCarDriving/URP_VehicleMirror"
                 float _OffsetV;
                 float _FlipX;
                 float _FlipY;
+                float4 _ViewRect;
                 float _CrackAmount;
             CBUFFER_END
 
@@ -118,6 +120,9 @@ Shader "EndlessCarDriving/URP_VehicleMirror"
                     // Optical per-shard mirror tilt splits reflected cars behind!
                     sampleUV = saturate(input.mirrorUV + tNorm.xy * (0.030 * prog));
                 }
+
+                // The three mirrors share one wide rear view, each shows its own part of it
+                sampleUV = _ViewRect.xy + sampleUV * _ViewRect.zw;
 
                 // 4-tap rotated-grid subpixel filter stops distant road dashes & guardrails from shimmering across stereo head motion
                 float2 uvDx = ddx(sampleUV) * 0.45;

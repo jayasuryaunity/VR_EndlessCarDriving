@@ -255,27 +255,23 @@ namespace EndlessCarDriving.UI
 
             if (nitroCylinderIcon != null)
             {
-                nitroCylinderIcon.rectTransform.anchoredPosition = isRaceMode ? new Vector2(-450f, 0f) : origBottlePos;
+                nitroCylinderIcon.rectTransform.anchoredPosition = isRaceMode ? new Vector2(-556f, 0f) : origBottlePos;
                 nitroCylinderIcon.rectTransform.sizeDelta = isRaceMode ? new Vector2(60f, 88f) : origBottleSize;
             }
             if (nitroLiquidBar != null)
             {
-                nitroLiquidBar.rectTransform.anchoredPosition = isRaceMode ? new Vector2(-342f, 0f) : origNitroBarPos;
+                nitroLiquidBar.rectTransform.anchoredPosition = isRaceMode ? new Vector2(-448f, 0f) : origNitroBarPos;
                 nitroLiquidBar.rectTransform.sizeDelta = isRaceMode ? new Vector2(170f, 88f) : origNitroBarSize;
             }
             if (nitroPercentText != null)
             {
-                nitroPercentText.rectTransform.anchoredPosition = isRaceMode ? new Vector2(-228f, 0f) : origNitroPctPos;
+                nitroPercentText.rectTransform.anchoredPosition = isRaceMode ? new Vector2(-322f, 0f) : origNitroPctPos;
                 nitroPercentText.rectTransform.sizeDelta = isRaceMode ? new Vector2(78f, 56f) : origNitroPctSize;
                 nitroPercentText.fontSize = isRaceMode ? 34f : origNitroPctFontSize;
             }
 
             if (hudNitroParticles != null)
-            {
-                hudNitroParticles.SetHudBarBounds(
-                    isRaceMode ? new Vector2(-281f, 775f) : new Vector2(-234f, 775f),
-                    isRaceMode ? new Vector2(158f, 48f) : new Vector2(238f, 60f));
-            }
+                hudNitroParticles.SetHudBarBounds(new Vector2(-234f, 775f), new Vector2(238f, 60f));
 
             bool showEndless = !isRaceMode;
             if (nearMissBadge != null) nearMissBadge.SetActive(showEndless);
@@ -458,7 +454,7 @@ namespace EndlessCarDriving.UI
             if (hudNitroParticles == null && windshieldHudRoot != null)
                 hudNitroParticles = windshieldHudRoot.GetComponent<EndlessCarDriving.Vehicle.NitroBarParticleFX>();
             if (hudNitroParticles != null)
-                hudNitroParticles.SetNitroState(target, nitroActive, dt);
+                hudNitroParticles.SetNitroState(target, nitroActive, dt, activeRaceCanopyLayout); // no sparks over the race HUD
 
             if (hudNitroRuntimeMat != null)
             {

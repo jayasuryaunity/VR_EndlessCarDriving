@@ -580,8 +580,8 @@ namespace EndlessCarDriving.Core
         private static void ConfigureQuestPerformance()
         {
             bool standaloneQuest = Application.platform == RuntimePlatform.Android;
-            // Locked 1.5x render scale + 2x on-tile MSAA + SubsampledLayout High foveation eliminates edge flicker cleanly at 72 FPS.
-            int msaa = standaloneQuest ? 2 : 4;
+            // 1.5x render scale + 4x MSAA + SubsampledLayout High foveation against edge flicker; the scale only drops while the GPU cannot hold 72 FPS.
+            int msaa = standaloneQuest ? VRPerformanceGovernor.QuestMsaa : 4;
             float maxRefresh = standaloneQuest ? QuestTargetHz : 90f;
             float renderScale = VRPerformanceGovernor.ChosenRenderScale(standaloneQuest);
 
@@ -616,11 +616,15 @@ namespace EndlessCarDriving.Core
                     var uac = cam.GetComponent<UnityEngine.Rendering.Universal.UniversalAdditionalCameraData>();
                     if (uac != null)
                     {
-                        // 2x MSAA on Quest at 1.5x scale resolves on-tile in Adreno GMEM without full-screen DRAM copy passes.
+                        // No post-processing on Quest, so MSAA resolves in tile memory without a full-screen copy pass.
                         uac.renderPostProcessing = !standaloneQuest;
                         uac.antialiasing = UnityEngine.Rendering.Universal.AntialiasingMode.None;
                     }
-                    if (camName == "CenterEyeAnchor") VRPerformanceGovernor.Attach(cam);
+                    if (camName == "CenterEyeAnchor")
+                    {
+                        VRPerformanceGovernor.Attach(cam);
+                        if (standaloneQuest) VRPerformanceGovernor.EnableQuestDynamicResolution(cam);
+                    }
                 }
             }
 

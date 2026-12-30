@@ -36,6 +36,9 @@ namespace EndlessCarDriving.Vehicle
         [SerializeField] private OVRHand leftOvrHand;
         [SerializeField] private OVRHand rightOvrHand;
 
+        private const float ReturnStep = 0.01f;           // seconds: keeps the return the same at any frame rate
+        private const float MaxReturnSpeedDeg = 900f;     // a real rack does not spin back faster than this
+
         private Quaternion baseLocalRotation = Quaternion.identity;
         private Vector3 visualRelPos;
         private Quaternion visualRelRot = Quaternion.identity;
@@ -405,16 +408,21 @@ namespace EndlessCarDriving.Vehicle
                 }
                 else
                 {
-                    // Genuine caster self-centering: zero pull when stopped (< 1.1 m/s), smooth overdamped return while rolling
-                    float speedNorm = Mathf.Clamp01((forwardSpeedMs - 1.1f) / 22f);
-                    float casterGrip = Mathf.Lerp(1.0f, 0.42f, currentCornerLoadNorm);
-                    float casterTorque = forwardSpeedMs > 1.1f
-                        ? -currentWheelAngle * Mathf.Lerp(2.8f, 9.2f, speedNorm) * Mathf.Lerp(1.15f, 0.78f, weight) * casterGrip
+                    // A released wheel is pulled straight by the front tyres: not at all when the car stands, briskly once it
+                    // rolls. Damped just enough to stop in the middle without swinging past it.
+                    float rolling = Mathf.Clamp01((forwardSpeedMs - 1.1f) / 12f);
+                    float pull = forwardSpeedMs > 1.1f
+                        ? Mathf.Lerp(3.2f, 8.5f, rolling) * Mathf.Lerp(1.12f, 0.92f, weight) * Mathf.Lerp(1f, 0.8f, currentCornerLoadNorm)
                         : 0f;
-                    float viscosity = Mathf.Lerp(7.8f, 12.2f, weight);
-                    wheelAngularVelDeg += (casterTorque - wheelAngularVelDeg * viscosity) * safeDt;
-                    currentWheelAngle = Mathf.Clamp(currentWheelAngle + wheelAngularVelDeg * safeDt, -maxDeg, maxDeg);
-                    if (Mathf.Abs(currentWheelAngle) < 0.15f && Mathf.Abs(wheelAngularVelDeg) < 2f && forwardSpeedMs > 1.1f)
+                    float damping = pull > 0f ? 1.9f * pull : 10f;
+                    for (float left = Mathf.Min(safeDt, 0.1f); left > 0f; left -= ReturnStep)
+                    {
+                        float step = Mathf.Min(left, ReturnStep);
+                        wheelAngularVelDeg += (-currentWheelAngle * pull * pull - wheelAngularVelDeg * damping) * step;
+                        wheelAngularVelDeg = Mathf.Clamp(wheelAngularVelDeg, -MaxReturnSpeedDeg, MaxReturnSpeedDeg);
+                        currentWheelAngle = Mathf.Clamp(currentWheelAngle + wheelAngularVelDeg * step, -maxDeg, maxDeg);
+                    }
+                    if (Mathf.Abs(currentWheelAngle) < 0.4f && Mathf.Abs(wheelAngularVelDeg) < 6f && forwardSpeedMs > 1.1f)
                     {
                         currentWheelAngle = 0f;
                         wheelAngularVelDeg = 0f;

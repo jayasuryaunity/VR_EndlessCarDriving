@@ -9,9 +9,10 @@ using UnityEngine.XR;
 namespace EndlessCarDriving.Core
 {
     /// <summary>
-    /// Quest frame budget keeper. Draws the eyes through the on-tile renderer, and raises or lowers the foveation of the
-    /// screen edges with the measured GPU time, so the centre of the view always keeps its full resolution.
-    /// Left stick click shows FPS and timings in the headset; right stick click then compares the two render paths.
+    /// Quest frame budget keeper. Raises or lowers the foveation of the screen edges with the measured GPU time. If that
+    /// is not enough, the headset itself lowers the eye resolution for as long as the load lasts, so 72 FPS comes first.
+    /// Left stick click shows FPS and timings in the headset; right stick click then compares 2x and 4x MSAA on Quest
+    /// (the two render paths on PC).
     /// </summary>
     public sealed class VRPerformanceGovernor : MonoBehaviour
     {
@@ -20,8 +21,13 @@ namespace EndlessCarDriving.Core
 
         // Off, Low, Medium, High, High Top. Driving runs High -> HighTop SubsampledLayout foveation so center keeps full 1.5x at 72 FPS.
         private static readonly float[] FoveationSteps = { 0f, 0.25f, 0.5f, 0.75f, 1f };
-        // Locked strictly at 1.5x supersampling on Quest & Desktop so thin edges never shimmer; GPU load scales via foveation only.
+        // 1.5x supersampling on Quest & Desktop so thin edges never shimmer. On Quest this is the highest scale (see QuestMinRenderScale).
         private const float LockedRenderScale = 1.5f;
+        // The eye textures stay allocated at the locked scale; under load the headset draws into a smaller part of them
+        // With 4x MSAA, 1.3x flickers about as little as 1.5x with 2x MSAA; below that thin edges start to shimmer again
+        private const float QuestMinRenderScale = 1.3f;
+        // Smooths the edges of objects for far less GPU time than a higher render scale would
+        public const int QuestMsaa = 4;
         private static readonly float[] QuestRenderScales = { LockedRenderScale, LockedRenderScale, LockedRenderScale };
         private static readonly float[] DesktopRenderScales = { LockedRenderScale, LockedRenderScale, LockedRenderScale };
         private const int DriveStartStep = 3;
@@ -81,6 +87,28 @@ namespace EndlessCarDriving.Core
 
         /// <summary>Locked 1.5x supersampled render scale across Quest & Desktop to eliminate edge shimmer.</summary>
         public static float ChosenRenderScale(bool standaloneQuest) => LockedRenderScale;
+
+        /// <summary>
+        /// Lets Horizon OS pick the eye resolution between 1.3x and the locked scale from the real GPU load and heat.
+        /// It also unlocks the highest GPU clock, which the system only gives to apps with dynamic resolution.
+        /// </summary>
+        public static void EnableQuestDynamicResolution(Camera eyeCamera)
+        {
+            OVRManager ovr = OVRManager.instance;
+            if (ovr == null || Application.platform != RuntimePlatform.Android) return;
+            // OVRManager copies the range of the headset it runs on when it starts, which can be before or after this call
+            ovr.quest2MinDynamicResolutionScale = ovr.quest3MinDynamicResolutionScale = ovr.minDynamicResolutionScale = QuestMinRenderScale;
+            ovr.quest2MaxDynamicResolutionScale = ovr.quest3MaxDynamicResolutionScale = ovr.maxDynamicResolutionScale = LockedRenderScale;
+            // Keeps point and spot lights in place in URP while the drawn area shrinks (Meta XR SDK before v209)
+            if (eyeCamera != null) eyeCamera.allowDynamicResolution = true;
+            ovr.enableDynamicResolution = true;
+        }
+
+        private static void SetMsaa(int samples)
+        {
+            QualitySettings.antiAliasing = samples;
+            if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp) urp.msaaSampleCount = samples;
+        }
 
         private static void SetRenderScale(float scale)
         {
@@ -156,7 +184,11 @@ namespace EndlessCarDriving.Core
             if (OVRInput.GetDown(OVRInput.RawButton.LThumbstick)) GameSettings.ShowFps.Value = 1 - GameSettings.ShowFps.Value;
             if (hud != null && hud.gameObject.activeSelf)
             {
-                if (OVRInput.GetDown(OVRInput.RawButton.RThumbstick)) SetOnTile(!onTile);
+                if (OVRInput.GetDown(OVRInput.RawButton.RThumbstick))
+                {
+                    if (Application.platform == RuntimePlatform.Android) SetMsaa(QualitySettings.antiAliasing == QuestMsaa ? 2 : QuestMsaa);
+                    else SetOnTile(!onTile);
+                }
                 RefreshHud();
             }
         }
@@ -229,7 +261,9 @@ namespace EndlessCarDriving.Core
             AppendMs(cpuMs);
             text.Append("\nfoveation ").Append(display != null ? display.foveatedRenderingLevel.ToString("0.00") : "-")
                 .Append("  path ").Append(onTile ? "on-tile" : "classic")
-                .Append("  eye ").Append(XRSettings.eyeTextureWidth).Append('x').Append(XRSettings.eyeTextureHeight);
+                .Append("\neye ").Append(XRSettings.eyeTextureWidth).Append('x').Append(XRSettings.eyeTextureHeight)
+                .Append("  scale ").Append((LockedRenderScale * XRSettings.renderViewportScale).ToString("0.00"))
+                .Append("  MSAA ").Append(QualitySettings.antiAliasing);
             hud.SetText(text);
             hudFrames = 0;
             hudTime = hudWorst = 0f;

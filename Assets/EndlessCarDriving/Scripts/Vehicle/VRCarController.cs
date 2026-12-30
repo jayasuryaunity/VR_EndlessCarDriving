@@ -87,9 +87,12 @@ namespace EndlessCarDriving.Vehicle
         private float downshiftBlipBoost;
         private GameState lastKnownState = GameState.Menu;
         private RayInteractor[] rigRayInteractors;
+        private bool[] rigRayIsLeft;
+        private SeatControl seatControl;
         private ControllerSelector[] rigRaySelectors;
         private GameObject[] rigRayVisuals;
-        private bool rayInteractorsActive = true;
+        private bool leftRaysActive = true;
+        private bool rightRaysActive = true;
         private bool attemptedThrottleWithoutWheel;
         private GameObject[] ctrlFolderSides = new GameObject[2];
         private GameObject[] ctrlNoHandSides = new GameObject[2];
@@ -116,8 +119,21 @@ namespace EndlessCarDriving.Vehicle
         private float brakeHapticClearTime;
         private float skidHapticClearTime;
         private int skidHapticHandsMask;
-        private TrailRenderer[] rearSkidTrails;
-        private Material skidTrailMat;
+        private TyreMarks tyreMarks;
+
+        // Hard braking locks the rear tyres (REAL and DRIFT): they stop turning, slide, and the tail steps out a little.
+        // The front tyres keep their ABS, so the car can still be steered.
+        private const float RearLockPedalFrom = 0.60f, RearLockPedalFull = 0.86f;
+        private const float SlidingGrip = 0.62f;         // a locked tyre on dry asphalt holds about 0.8 of its load
+        private const float RollingGrip = 1.85f;
+        private const float SkidYawPull = 2500f, SkidYawDamping = 34000f;
+        private const float BrakingFrontGrip = 1.15f;    // tyres at the braking limit have less left for turning
+        private const float Wheelbase = 2.87f;
+        private const float SkidAngleReal = 7f, SkidAngleDrift = 13f; // degrees the tail steps out to
+        private float rearLock;
+        private float skidSide;
+        private float lastSkidSide = 1f;
+        private float skidTime, skidHeading, skidSize;
 
         private bool prevLeftXHeld;
         private float nextAllowedPauseToggleTime = -10f;
@@ -207,7 +223,7 @@ namespace EndlessCarDriving.Vehicle
             ConfigureRigidbody();
             ConfigureWheelSubstepsAndTraction();
             CacheInitialTransforms();
-            SetupRearSkidTrails();
+            tyreMarks = TyreMarks.Create(2);
             CacheDrivingRayInteractors();
             CacheControllerGrabRig();
             SyncControllerGrabRig();
@@ -226,7 +242,7 @@ namespace EndlessCarDriving.Vehicle
         {
             if (gm != null) gm.OnGameStateChanged -= HandleGameStateChanged;
             GameSettings.Changed -= HandleSettingsChanged;
-            if (skidTrailMat != null) Destroy(skidTrailMat);
+            if (tyreMarks != null) Destroy(tyreMarks.gameObject);
         }
 
         // Gear mode changed in the pause menu: keep the gear, only change who shifts. Outside a run it counts from the next start.
@@ -246,7 +262,8 @@ namespace EndlessCarDriving.Vehicle
 
             bool isPlaying = gm != null && gm.CurrentState == GameState.Playing;
             SyncControllerGrabRig();
-            SetDrivingRayInteractorsEnabled(!isPlaying);
+            if (seatControl == null) seatControl = GetComponent<SeatControl>();
+            SetDrivingRayInteractorsEnabled(!isPlaying || WantsSeatPointer(true), !isPlaying || WantsSeatPointer(false));
 
             if (gm != null && (gm.CurrentState == GameState.Playing || gm.CurrentState == GameState.Paused) && IsPausePressed())
                 gm.TogglePause();
@@ -329,7 +346,8 @@ namespace EndlessCarDriving.Vehicle
             {
                 ApplyParkHold();
                 UpdateVisualWheels(Time.fixedDeltaTime);
-                UpdateSkidTrails(false);
+                UpdateTyreMarks(0f);
+                rearLock = 0f;
                 currentThrottle = 0f;
                 currentBrakePressure = 0f;
                 driftIntensity = 0f;
@@ -354,7 +372,8 @@ namespace EndlessCarDriving.Vehicle
             if (Hold == RaceHold.Grid)
             {
                 ApplyParkHold();
-                UpdateSkidTrails(false);
+                UpdateTyreMarks(0f);
+                rearLock = 0f;
                 nitroActive = false;
                 currentBrakePressure = 0f;
                 driftIntensity = 0f;
@@ -402,6 +421,10 @@ namespace EndlessCarDriving.Vehicle
             if (targetDrift < driftIntensity && Mathf.Abs(currentDriftAngleDeg) > 8f && absSpeedKmh > 24f && throttle > 0.25f && driftMode > 0)
                 targetDrift = Mathf.Max(targetDrift, Mathf.Clamp01(Mathf.Abs(currentDriftAngleDeg) / 28f) * 0.65f);
             driftIntensity = Mathf.MoveTowards(driftIntensity, targetDrift, dt * (targetDrift > driftIntensity ? 5.2f : 2.1f));
+
+            float targetLock = isCoolDown || driftMode == 0 || absSpeedKmh < (rearLock > 0f ? 1.5f : 22f)
+                ? 0f : Mathf.SmoothStep(0f, 1f, Mathf.InverseLerp(RearLockPedalFrom, RearLockPedalFull, currentBrakePressure));
+            rearLock = Mathf.MoveTowards(rearLock, targetLock, dt * (targetLock > rearLock ? 9f : 6f));
             isDrifting = absSpeedKmh > 20f && (driftIntensity > 0.22f || Mathf.Abs(currentDriftAngleDeg) > 6.5f);
 
             ApplyLateralGrip(handleMult, driftIntensity, driftMode);
@@ -521,6 +544,8 @@ namespace EndlessCarDriving.Vehicle
                     carRb.AddForce(transform.forward * nitroForwardForceN, ForceMode.Force);
             }
 
+            ApplyRearSkidYaw(steerNorm, fwdVel, driftMode, dt);
+
             // 5. Controlled Drift Yaw + Anti-Spin Countersteer Guard + Anti-Roll + Aero Downforce
             bool anyGrounded = AnyWheelGrounded();
             if (anyGrounded && !isCoolDown && absSpeedKmh > 18f)
@@ -532,7 +557,7 @@ namespace EndlessCarDriving.Vehicle
                 carRb.AddForce(-transform.up * (downforcePerMs * carRb.linearVelocity.magnitude), ForceMode.Force);
 
             SampleTireSlipAndHaptics(absSpeedKmh, dt);
-            UpdateSkidTrails(anyGrounded && absSpeedKmh > 15f && currentTireSlip > 0.22f);
+            UpdateTyreMarks(absSpeedKmh > 2f ? Mathf.Max(rearLock, absSpeedKmh > 15f ? Mathf.Clamp01((currentTireSlip - 0.22f) / 0.4f) : 0f) : 0f);
             UpdateVisualWheels(dt);
         }
 
@@ -610,7 +635,9 @@ namespace EndlessCarDriving.Vehicle
             steeringWheel?.ResetWheel();
             ApplyParkHold();
             UpdateVisualWheels(0f);
-            ClearSkidTrails();
+            rearLock = 0f;
+            skidSide = 0f;
+            tyreMarks?.Clear();
         }
 
         private void ResetVelocitiesAndHoldClearForLaunch()
@@ -636,7 +663,9 @@ namespace EndlessCarDriving.Vehicle
             downshiftBlipBoost = 0f;
             CurrentSpeedKmh = 0f;
             SetAllWheelTorques(0f, 0f);
-            ClearSkidTrails();
+            rearLock = 0f;
+            skidSide = 0f;
+            tyreMarks?.Clear();
         }
 
         private void ApplyParkHold()
@@ -688,12 +717,15 @@ namespace EndlessCarDriving.Vehicle
             {
                 if (wheelFL.GetGroundHit(out WheelHit hFL) && Mathf.Abs(hFL.forwardSlip) > 0.34f) bFL *= 0.42f;
                 if (wheelFR.GetGroundHit(out WheelHit hFR) && Mathf.Abs(hFR.forwardSlip) > 0.34f) bFR *= 0.42f;
-                if (driftIntensity < 0.25f)
+                if (driftIntensity < 0.25f && rearLock <= 0f)
                 {
                     if (wheelRL.GetGroundHit(out WheelHit hRL) && Mathf.Abs(hRL.forwardSlip) > 0.36f) bRL *= 0.45f;
                     if (wheelRR.GetGroundHit(out WheelHit hRR) && Mathf.Abs(hRR.forwardSlip) > 0.36f) bRR *= 0.45f;
                 }
             }
+
+            // More than a sliding tyre can turn against, so it really stands still
+            if (rearLock > 0f) bRL = bRR = Mathf.Max(bRL, rearLock * maxBrakeTorqueNm);
 
             wheelFL.brakeTorque = bFL;
             wheelFR.brakeTorque = bFR;
@@ -704,14 +736,27 @@ namespace EndlessCarDriving.Vehicle
         private void ApplyLateralGrip(float handleMult, float driftAmount = 0f, int driftMode = 1)
         {
             float baseStiff = 2.45f * Mathf.Clamp(handleMult, 0.85f, 1.35f);
-            float frontStiff = Mathf.Lerp(baseStiff, baseStiff * 0.90f, driftAmount);
+            float frontStiff = Mathf.Min(Mathf.Lerp(baseStiff, baseStiff * 0.90f, driftAmount), Mathf.Lerp(baseStiff, BrakingFrontGrip, rearLock));
             float rearDrop = driftMode == 2 ? 0.30f : (driftMode == 1 ? 0.43f : 0.96f);
-            float rearStiff = Mathf.Lerp(baseStiff, baseStiff * rearDrop, driftAmount);
+            // A locked tyre slides as easily sideways as forwards
+            float rearStiff = Mathf.Min(Mathf.Lerp(baseStiff, baseStiff * rearDrop, driftAmount), Mathf.Lerp(baseStiff, SlidingGrip, rearLock));
+            float rearForward = Mathf.Lerp(RollingGrip, SlidingGrip, rearLock);
 
             SetSideStiff(wheelFL, frontStiff);
             SetSideStiff(wheelFR, frontStiff);
             SetSideStiff(wheelRL, rearStiff);
             SetSideStiff(wheelRR, rearStiff);
+            SetForwardStiff(wheelRL, rearForward);
+            SetForwardStiff(wheelRR, rearForward);
+        }
+
+        private static void SetForwardStiff(WheelCollider wc, float stiffness)
+        {
+            if (wc == null) return;
+            var ff = wc.forwardFriction;
+            if (Mathf.Abs(ff.stiffness - stiffness) <= 0.02f) return;
+            ff.stiffness = stiffness;
+            wc.forwardFriction = ff;
         }
 
         private static void SetSideStiff(WheelCollider wc, float stiffness)
@@ -723,6 +768,41 @@ namespace EndlessCarDriving.Vehicle
                 sf.stiffness = stiffness;
                 wc.sidewaysFriction = sf;
             }
+        }
+
+        /// <summary>
+        /// Locked rear tyres no longer keep the tail behind the car. It steps out to the outside of the turn, or to either side
+        /// on a straight road, swings back a little past the middle and settles. The front wheels still set the direction, and
+        /// steering into the slide catches it at once.
+        /// </summary>
+        private void ApplyRearSkidYaw(float steerNorm, float forwardSpeedMs, int driftMode, float dt)
+        {
+            float yaw = transform.eulerAngles.y;
+            if (rearLock < 0.05f || !wheelRL.isGrounded && !wheelRR.isGrounded) { skidSide = 0f; return; }
+            if (skidSide == 0f)
+            {
+                skidSide = Mathf.Abs(steerNorm) > 0.03f ? -Mathf.Sign(steerNorm) : -lastSkidSide;
+                lastSkidSide = skidSide;
+                skidTime = 0f;
+                skidHeading = yaw;
+                skidSize = UnityEngine.Random.Range(0.8f, 1.15f) * (driftMode == 2 ? SkidAngleDrift : SkidAngleReal);
+            }
+            skidTime += dt;
+
+            // Where the front wheels lead the car. A sliding car turns less than a rolling one, and no faster than its grip allows.
+            float speed = Mathf.Max(0f, forwardSpeedMs);
+            float turnRate = 0.7f * speed * Mathf.Tan(smoothedFrontSteerAngle * Mathf.Deg2Rad) / Wheelbase;
+            float gripLimit = 5.5f / Mathf.Max(speed, 3f);
+            turnRate = Mathf.Clamp(turnRate, -gripLimit, gripLimit);
+            skidHeading = Mathf.LerpAngle(skidHeading + turnRate * Mathf.Rad2Deg * dt, yaw, driftIntensity);
+
+            float caught = Mathf.Clamp01(steerNorm * skidSide / 0.25f);
+            float swing = 1.6f * Mathf.Exp(-0.9f * skidTime) * Mathf.Sin(skidTime * 2f * Mathf.PI / 2.2f);
+            float offset = -skidSide * skidSize * rearLock * swing * (1f - caught) * Mathf.Clamp01((speed - 3f) / 14f);
+
+            float torque = Mathf.DeltaAngle(yaw, skidHeading + offset) * SkidYawPull - (carRb.angularVelocity.y - turnRate) * SkidYawDamping;
+            // A drift through a turn has its own balance below
+            carRb.AddTorque(transform.up * (Mathf.Clamp(torque, -24000f, 24000f) * (1f - Mathf.Clamp01(driftIntensity * 1.5f))), ForceMode.Force);
         }
 
         private void ApplyDriftYawStability(float steerNorm, float absSpeedKmh, float speedFactor, int driftMode)
@@ -741,9 +821,10 @@ namespace EndlessCarDriving.Vehicle
             // Countersteer / anti-spin stabilizer keeps VR highway drifts crisp (15-25 deg Real, up to 32 deg Drift)
             if (absAngle > 3.5f)
             {
-                float excess = Mathf.Clamp01((absAngle - maxDriftDeg * 0.45f) / (maxDriftDeg * 0.55f));
+                float excess = Mathf.Clamp((absAngle - maxDriftDeg * 0.45f) / (maxDriftDeg * 0.55f), 0f, 2.5f); // keeps growing past the limit
                 float yawSpeed = carRb.angularVelocity.y;
-                float stabilize = -Mathf.Sign(currentDriftAngleDeg) * excess * (driftMode == 2 ? 5800f : 8600f)
+                // A positive angle means the nose points left of the way the car moves, so turning right straightens it
+                float stabilize = Mathf.Sign(currentDriftAngleDeg) * excess * (driftMode == 2 ? 7600f : 8600f)
                                   - yawSpeed * Mathf.Lerp(1600f, 7400f, excess);
                 // Turning steering wheel with the slide (countersteering) adds instant recovery bite
                 bool counterSteering = steerNorm * currentDriftAngleDeg > 0.04f;
@@ -770,7 +851,7 @@ namespace EndlessCarDriving.Vehicle
 
             float kinSlip = absSpeedKmh > 16f ? Mathf.Clamp01((Mathf.Abs(currentDriftAngleDeg) - 4f) / 22f) : 0f;
             float wheelSlip = absSpeedKmh > 16f ? Mathf.Clamp01((maxSideSlip - 0.16f) / 0.42f) : 0f;
-            float targetSlip = Mathf.Clamp01(Mathf.Max(kinSlip, driftIntensity * 0.85f, wheelSlip));
+            float targetSlip = Mathf.Clamp01(Mathf.Max(kinSlip, driftIntensity * 0.85f, wheelSlip, rearLock * Mathf.Clamp01(absSpeedKmh / 30f) * 0.9f));
             currentTireSlip = Mathf.MoveTowards(currentTireSlip, targetSlip, dt * 10f);
 
             if (Time.unscaledTime >= nextSkidHapticTime && (currentTireSlip > 0.22f || absTriggering))
@@ -793,70 +874,15 @@ namespace EndlessCarDriving.Vehicle
             }
         }
 
-        private void SetupRearSkidTrails()
+        private void UpdateTyreMarks(float strength)
         {
-            Shader sh = Shader.Find("Sprites/Default");
-            if (sh == null) sh = Shader.Find("Universal Render Pipeline/Unlit");
-            if (sh == null) return;
-
-            skidTrailMat = new Material(sh) { name = "RuntimeMat_TireSkid" };
-            Color col = new Color(0.04f, 0.04f, 0.05f, 0.44f);
-            if (skidTrailMat.HasProperty("_Color")) skidTrailMat.SetColor("_Color", col);
-            if (skidTrailMat.HasProperty("_BaseColor")) skidTrailMat.SetColor("_BaseColor", col);
-
-            rearSkidTrails = new TrailRenderer[2];
-            string[] names = { "_SkidTrail_RL", "_SkidTrail_RR" };
-            WheelCollider[] rears = { wheelRL, wheelRR };
+            if (tyreMarks == null) return;
             for (int i = 0; i < 2; i++)
             {
-                if (rears[i] == null) continue;
-                var go = new GameObject(names[i]);
-                go.transform.SetParent(transform, false);
-                var tr = go.AddComponent<TrailRenderer>();
-                tr.sharedMaterial = skidTrailMat;
-                tr.time = 1.6f;
-                tr.minVertexDistance = 0.22f;
-                tr.startWidth = 0.26f;
-                tr.endWidth = 0.24f;
-                tr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-                tr.receiveShadows = false;
-                tr.emitting = false;
-                var g = new Gradient();
-                g.SetKeys(
-                    new[] { new GradientColorKey(col, 0f), new GradientColorKey(col, 1f) },
-                    new[] { new GradientAlphaKey(0.42f, 0f), new GradientAlphaKey(0f, 1f) });
-                tr.colorGradient = g;
-                rearSkidTrails[i] = tr;
-            }
-        }
-
-        private void UpdateSkidTrails(bool emit)
-        {
-            if (rearSkidTrails == null) return;
-            WheelCollider[] rears = { wheelRL, wheelRR };
-            for (int i = 0; i < 2; i++)
-            {
-                var tr = rearSkidTrails[i];
-                var wc = rears[i];
-                if (tr == null || wc == null) continue;
-                bool g = false;
-                if (emit && wc.GetGroundHit(out WheelHit hit))
-                {
-                    tr.transform.position = hit.point + Vector3.up * 0.03f;
-                    g = true;
-                }
-                tr.emitting = g;
-            }
-        }
-
-        private void ClearSkidTrails()
-        {
-            if (rearSkidTrails == null) return;
-            for (int i = 0; i < rearSkidTrails.Length; i++)
-            {
-                if (rearSkidTrails[i] == null) continue;
-                rearSkidTrails[i].emitting = false;
-                rearSkidTrails[i].Clear();
+                WheelCollider wc = i == 0 ? wheelRL : wheelRR;
+                WheelHit hit = default;
+                bool grounded = wc != null && wc.GetGroundHit(out hit);
+                tyreMarks.Track(i, grounded, hit.point, hit.normal, strength);
             }
         }
 
@@ -961,7 +987,7 @@ namespace EndlessCarDriving.Vehicle
             bool wheelGrabbed = steeringWheel != null && steeringWheel.IsGrabbed;
             if (!wheelGrabbed)
             {
-                attemptedThrottleWithoutWheel = throttle > 0.15f;
+                attemptedThrottleWithoutWheel = throttle > 0.15f && (seatControl == null || !seatControl.IsOpen); // the trigger clicks the seat popup
                 throttle = 0f;
                 nitroBtn = false;
             }
@@ -1100,23 +1126,30 @@ namespace EndlessCarDriving.Vehicle
             int n = rigRayInteractors != null ? rigRayInteractors.Length : 0;
             rigRaySelectors = new ControllerSelector[n];
             rigRayVisuals = new GameObject[n];
+            rigRayIsLeft = new bool[n];
             for (int i = 0; i < n; i++)
             {
                 var r = rigRayInteractors[i];
                 if (r == null) continue;
                 rigRaySelectors[i] = r.GetComponentInChildren<ControllerSelector>(true);
+                for (Transform t = r.transform; t != null && !rigRayIsLeft[i]; t = t.parent)
+                    rigRayIsLeft[i] = t.name == "ComprehensiveInteractorsLeft";
                 var vis = r.transform.Find("Visuals");
                 if (vis != null) rigRayVisuals[i] = vis.gameObject;
             }
         }
 
-        private void SetDrivingRayInteractorsEnabled(bool allowRays)
+        private bool WantsSeatPointer(bool left) => seatControl != null && seatControl.WantsPointer(left);
+
+        private void SetDrivingRayInteractorsEnabled(bool allowLeft, bool allowRight)
         {
-            if (rayInteractorsActive == allowRays) return;
-            rayInteractorsActive = allowRays;
+            if (leftRaysActive == allowLeft && rightRaysActive == allowRight) return;
+            leftRaysActive = allowLeft;
+            rightRaysActive = allowRight;
             if (rigRayInteractors == null) return;
             for (int i = 0; i < rigRayInteractors.Length; i++)
             {
+                bool allowRays = rigRayIsLeft[i] ? allowLeft : allowRight;
                 if (rigRayInteractors[i] != null) rigRayInteractors[i].enabled = allowRays;
                 if (rigRaySelectors[i] != null) rigRaySelectors[i].enabled = allowRays;
                 if (rigRayVisuals[i] != null) rigRayVisuals[i].SetActive(allowRays);
@@ -1201,7 +1234,7 @@ namespace EndlessCarDriving.Vehicle
                 fwd.extremumValue = 1.42f;
                 fwd.asymptoteSlip = 0.95f;
                 fwd.asymptoteValue = 1.28f;
-                fwd.stiffness = 1.85f;
+                fwd.stiffness = RollingGrip;
                 wc.forwardFriction = fwd;
             }
         }
